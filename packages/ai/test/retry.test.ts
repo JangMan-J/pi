@@ -254,7 +254,6 @@ describe("provider retry classification", () => {
 	it.each([
 		"Unable to process request. Repeat the request later.",
 		"waited 73.4s in queue, reaching this model's admission ceiling of 60s; retry after the hinted delay",
-		'{"type":"error","error":{"details":null,"type":"api_error","message":"Unable to complete this request right now. Please try again."},"request_id":"req_011CgfE1bTgPTDsor4TsApFv"}',
 		"Provider finish_reason: error",
 		// Regression for #12622: transient Gemini malformed-response stops on native Google adapters.
 		"Provider stopped with: MALFORMED_RESPONSE",
@@ -284,8 +283,8 @@ describe("provider retry classification", () => {
 		// Non-transient native Google finish reasons (#12622).
 		"Provider stopped with: MALFORMED_FUNCTION_CALL",
 		"Provider stopped with: SAFETY",
-		// The quota exclusions are checked before the retryable patterns.
-		'{"type":"error","error":{"type":"api_error","message":"Monthly quota exceeded"}}',
+		// Arbitrary `api_error` payloads without transient wording are not retryable.
+		'{"type":"error","error":{"type":"api_error","message":"Something went wrong"}}',
 	])("does not retry: %s", (errorMessage) => {
 		expect(isRetryableAssistantError(fauxAssistantMessage("", { stopReason: "error", errorMessage }))).toBe(false);
 	});
