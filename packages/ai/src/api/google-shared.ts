@@ -208,7 +208,7 @@ export function retainThoughtSignature(existing: string | undefined, incoming: s
 // both standard and URL-safe base64, and some Gemini-compatible hosts return URL-safe signatures.
 const base64SignaturePattern = /^[A-Za-z0-9+/_-]+={0,2}$/;
 
-export function isValidThoughtSignature(signature: string | undefined): boolean {
+function isValidThoughtSignature(signature: string | undefined): boolean {
 	if (!signature) return false;
 	if (signature.length % 4 !== 0) return false;
 	return base64SignaturePattern.test(signature);
