@@ -287,6 +287,7 @@ export class ModelRuntime implements Models {
 				}),
 			);
 		}
+		builtinProviderCatalog.addGenericEndpointProviders(this.builtins, this.config);
 	}
 
 	private providerIds(): Set<string> {
@@ -445,6 +446,11 @@ export class ModelRuntime implements Models {
 
 	getProviders(): readonly Provider[] {
 		return this.models.getProviders();
+	}
+
+	/** The models.json this runtime reads, or undefined when configured without one. */
+	getModelsPath(): string | undefined {
+		return this.modelsPath;
 	}
 
 	getProvider(providerId: string): Provider | undefined {
