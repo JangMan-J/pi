@@ -6,6 +6,7 @@
 import type { CodemodeJsonSchema } from "@earendil-works/pi-codemode";
 import { searchCatalog } from "@earendil-works/pi-codemode/discovery";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
+import { declaredNamespaces, namespacesOf } from "../codemode/describe.ts";
 import { defineExtension, defineTool } from "../harness/define.ts";
 
 export const TOOL_SEARCH_TOOL_NAME = "tool_search";
@@ -37,13 +38,20 @@ export function createToolSearchTool() {
 			if (query.trim() === "") throw new Error("query must not be empty");
 			const max = limit ?? DEFAULT_TOOL_SEARCH_LIMIT;
 			if (!Number.isInteger(max) || max <= 0) throw new Error("limit must be a positive integer");
-			const candidates = (await api.agent(context)).deferred;
+			const agent = await api.agent(context);
+			const candidates = agent.deferred;
+			// FORK-INVARIANT(tool-search): rank deferred tools with their namespace text (name, aliases, description,
+			// instructions) — MCP tools often carry only a terse name, and the namespace says what server they serve.
+			const toolNamespaces = namespacesOf(agent.extensions);
 			const tools = candidates.map((tool) => ({
 				name: tool.name,
 				description: tool.description,
 				inputSchema: tool.parameters as CodemodeJsonSchema,
+				namespace: toolNamespaces.get(tool.name)?.name,
 			}));
-			const loaded = searchCatalog({ tools, namespaces: [] }, query, max).map((tool) => tool.name);
+			const loaded = searchCatalog({ tools, namespaces: declaredNamespaces(agent.extensions) }, query, max).map(
+				(tool) => tool.name,
+			);
 			const text =
 				loaded.length === 0
 					? "No matching tools found."
