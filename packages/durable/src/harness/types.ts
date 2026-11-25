@@ -537,6 +537,8 @@ export type ToolNamespace = {
 	readonly description: string;
 	readonly instructions?: string;
 	readonly pending?: boolean;
+	/** Other names scripts may look the namespace up by (e.g. `docs` for `mcp__docs`). */
+	readonly aliases?: readonly string[];
 };
 
 export interface Extension<Tool extends ToolRegistration = ToolRegistration> {
