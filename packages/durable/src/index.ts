@@ -56,6 +56,7 @@ export { ProviderDoc, type ProviderState } from "./harness/provider.ts";
 export { createRegistry } from "./harness/registry.ts";
 export { registryReader } from "./harness/registry-reader.ts";
 export type { BlockedReason } from "./harness/scheduler.ts";
+export { CheckpointLineageDoc, type CheckpointLineageValue } from "./harness/sliding-window/docs.ts";
 export type { TaskGraph, TaskGraphNode, TaskGraphState, TaskGraphWatch } from "./harness/task-graph.ts";
 export { DURABLE_TELEMETRY_SCHEMA } from "./harness/telemetry.ts";
 export {
@@ -123,6 +124,7 @@ export type {
 	RegistryReader,
 	RegistrySnapshot,
 	RunSummary,
+	SeedCheckpointedConversationOptions,
 	Settings,
 	SettledSubmissionRecord,
 	SettledTask,
