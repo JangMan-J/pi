@@ -245,7 +245,12 @@ export function searchCatalog(
 			...(namespace === undefined
 				? {}
 				: {
-						namespaceText: [namespace.name, namespace.description ?? "", namespace.instructions ?? ""].join(" "),
+						namespaceText: [
+							namespace.name,
+							...(namespace.aliases ?? []),
+							namespace.description ?? "",
+							namespace.instructions ?? "",
+						].join(" "),
 					}),
 		};
 	});
