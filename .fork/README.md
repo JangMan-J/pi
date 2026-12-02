@@ -23,13 +23,7 @@ installed, the same layout as pi's own installer.
 ## Release workflow
 
 `.github/workflows/fork-sync.yml` runs daily, on every push to `fork/tooling`, and on demand (Actions tab, "Sync fork and release next", Run workflow; untick "push" for a
-dry run). It is the only pusher of `next` and `main`: people and agents push only their owning branch. GitHub runs push workflows only from the pushed branch, so a push to `feat/**` or `fix/**` does not start it; run `gh workflow run fork-sync.yml --repo JangMan-J/pi` afterwards. It runs the full `sync.sh --hold-on-conflict --push`: fast-forward `main` from upstream,
-rebase every branch, rebuild `next`, focused checks, push. If any branch does not rebase onto the new upstream,
-the run restores every pre-sync ref, names all conflicting branches in warnings and the run summary, and fails
-before pushing or releasing. The owner rebases those branches by hand. Then, when the `next` commit has no release yet, it builds, runs `npm run check` and
-`check.sh focused`, packs with `pack-release.sh`, and publishes the release. It releases only when
-`sync.sh --status` is clean (`next` is exactly the merge of the branches, `main` mirrors upstream). A
-failed check or a rebase conflict publishes nothing. Commits and tags are signed by the `fork-sync bot` key (repo secret
+dry run). It is the only pusher of `next` and `main`: people and agents push only their owning branch (or run `.fork/sync.sh --ship`). GitHub runs push workflows only from the pushed branch, so a push to `feat/**` or `fix/**` does not start it; run `gh workflow run fork-sync.yml --repo JangMan-J/pi` afterwards. Each run executes `sync.sh --hold-on-conflict --advance-clean --push`: fast-forward `main` from upstream, rebase every branch (auto-regenerating pure generated-file conflicts in lockfiles, schemas, and `models-configuration.md`), rebuild `next`, build workspace packages before `npm run check` (matching upstream CI), run `.fork/check.sh focused`, and push. If a branch conflicts with the newest `upstream/main`, `sync.sh` binary-searches `main..upstream/main`: if intermediate upstream commits are clean, it advances `main` and `next` to the last clean commit, checks, pushes, and publishes that release, then fails the final strict `--status` check with warnings naming the exact first breaking upstream commit so the hold is visible without freezing `main` for days; if the very next upstream commit conflicts, it restores every pre-sync ref, names all conflicting branches and offending upstream commits, and fails before pushing or releasing. Commits and tags are signed by the `fork-sync bot` key (repo secret
 `FORK_SYNC_GPG_KEY`). The five newest releases are kept.
 
 ## Develop the fork
@@ -51,12 +45,8 @@ operations, and recovery.
 
 - `AGENTS.md`: the fork workflow for agents and people.
 - `branches`: the branches merged into `next`, in merge order.
-- `sync.sh`: `--status` reports main, every branch and next; `--align` resets them to origin when safe;
-  `--rebuild-only` regenerates `next` from the current tips; the full mode tags tips, fast-forwards `main`,
-  rebases every branch, rebuilds `next`, runs the focused checks and optionally pushes with
-  `--force-with-lease` (`--push` is refused outside GitHub Actions). It refuses to rebuild over commits made
-  on `next`.
-- `hydrate-models.mjs`: hydrates model data from live sources, backfilling only `tsc`-referenced retired entries from upstream's `nix/model-catalog.json` pin when live sources move ahead of upstream tests.
+- `sync.sh`: `--status` reports main, every branch and next (`--status-release` allows `main` to sit at an earlier upstream ancestor); `--align` resets them to origin when safe; `--triage` gives a read-only conflict, semantic-overlap, and `FORK-INVARIANT` report against `upstream/main`; `--rebuild-only` regenerates `next` from the current tips; `--ship` pushes changed owning branches, triggers/watches `fork-sync.yml`, and aligns locally; full mode tags tips, fast-forwards `main`, rebases every branch (auto-regenerating pure generated-file conflicts), rebuilds `next`, builds before checking in CI, and optionally pushes with `--force-with-lease` (`--push` is refused outside GitHub Actions). `--hold-on-conflict --advance-clean` advances to the last clean upstream commit when a newer commit conflicts and exits 3 after pushing so the workflow releases it before flagging the hold.
+- `hydrate-models.mjs`: hydrates model data from live sources, backfilling only `tsc`-referenced retired entries from upstream's `nix/model-catalog.json` pin when live sources move ahead of upstream tests; caches verified data in `.git/fork-model-data-cache/` for `--cached` local rebuilds and non-CI fallback (`--strict` in GitHub Actions).
 - `install-hooks.sh`: installs `.fork/pre-commit` (lockfile check + `npm run check`, skipping dead `apps/p2`) and
   `.fork/pre-push` (refuses pushes of `next` and `main` outside GitHub Actions) into the common git hooks
   directory and unsets `core.hooksPath`.
