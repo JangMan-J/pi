@@ -211,6 +211,7 @@ describe("Google live v1beta/models catalog refresh", () => {
 		const credentials = new InMemoryCredentialStore();
 		await credentials.modify("google", async () => ({ type: "api_key", key: "test-gemini-key" }));
 		const modelsStore = new InMemoryModelsStore();
+		const baseArgon = provider.getModels().find((m) => m.id === "gemini-4-argon")!;
 		const baseHydrogen = provider.getModels().find((m) => m.id === "gemini-4-hydrogen")!;
 		// Simulate an older persisted pi.dev overlay with 32k/65k caps and a 131k contextWindow.
 		await modelsStore.write("google", {
@@ -297,10 +298,11 @@ describe("Google live v1beta/models catalog refresh", () => {
 
 		await models.refresh({ allowNetwork: true });
 		expect(seenUrls).toEqual(["https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"]);
+		expect(baseArgon.cost.input).toBeGreaterThan(0);
 		expect(models.getModel("google", "gemini-4-argon")).toMatchObject({
 			contextWindow: 1_048_576,
 			maxTokens: 131_072,
-			cost: { input: 2, output: 10 },
+			cost: baseArgon.cost,
 		});
 		expect(models.getModel("google", "gemini-3.9-flash")).toMatchObject({
 			name: "Gemini 3.9 Flash",
