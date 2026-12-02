@@ -3,22 +3,29 @@
 #
 #   .fork/sync.sh --status             show where main, every branch and next stand; exit 1 if next is stale or
 #                                      has stray commits, a branch is not on main, or main differs from upstream
+#   .fork/sync.sh --status-release     like --status, but allows main to be an ancestor of upstream/main
 #   .fork/sync.sh --align              reset main, the branches and next to origin when nothing local would be lost
+#   .fork/sync.sh --triage             read-only report of rebase conflicts and overlapping files vs upstream/main
 #   .fork/sync.sh --rebuild-only       rebuild next from the current branch tips (no fetch, no rebase)
+#   .fork/sync.sh --ship               push changed owning branches, trigger/watch fork-sync.yml, and align (local only)
 #   .fork/sync.sh                      fetch upstream, fast-forward main, rebase every branch, rebuild next
 #   .fork/sync.sh --upstream-rev REV   like the full sync but fast-forward main to REV instead of upstream/main
-#   .fork/sync.sh --offline            full sync without fetching
+#   .fork/sync.sh --offline            full sync or triage without fetching
 #   .fork/sync.sh --offline --resume   resume after resolving a rebase conflict; old next contains replaced commits
 #   .fork/sync.sh --hold-on-conflict   when branches do not rebase cleanly onto the new main, restore every pre-sync
-#                                      ref, report every conflict, and exit 1 before rebuilding or pushing (workflow mode)
-#   .fork/sync.sh --no-check           skip .fork/check.sh focused after the rebuild
+#                                      ref, report every conflict + upstream commits, and exit 1 (workflow mode)
+#   .fork/sync.sh --advance-clean      with --hold-on-conflict: binary-search main..upstream and advance to the last
+#                                      clean upstream commit (exits 3 after push so workflow releases it, then flags hold)
+#   .fork/sync.sh --no-check           skip build/check/.fork/check.sh focused after the rebuild
+#   .fork/sync.sh --no-watch           with --ship: push and trigger fork-sync.yml without waiting for completion
 #   .fork/sync.sh --push               push main, next, the branches and the pre-sync tags with --force-with-lease.
 #                                      GitHub Actions only (fork-sync.yml): refused on any other machine
 #
 # Layout: `next` starts at the first branch in `branches` and merges each following branch with
 # --no-ff, in file order. Nothing is ever committed directly on `next`; the rebuild refuses if it
 # finds such commits (cherry-pick them onto the owning branch first). Signed pre-sync tags record
-# every tip before anything moves. The script refuses to run on a dirty working tree.
+# every tip before anything moves. Purely generated-file conflicts (lockfiles, schemas, generated docs)
+# are auto-regenerated during rebase. The script refuses to run mutating modes on a dirty working tree.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,7 +54,16 @@ if [[ -z "${FORK_SYNC_REPO:-}" ]]; then
 	FORK_SYNC_REPO="$repo" FORK_SYNC_COPY="$copy" exec bash "$copy/sync.sh" "$@"
 fi
 repo="$FORK_SYNC_REPO"
-[[ "${FORK_SYNC_COPY:-}" != "$here" ]] || trap 'rm -rf "$here"' EXIT
+probe_wt=""
+cleanup() {
+	if [[ -n "$probe_wt" ]]; then
+		git -C "$repo" worktree remove --force "$probe_wt" >/dev/null 2>&1 || rm -rf "$probe_wt"
+	fi
+	if [[ "${FORK_SYNC_COPY:-}" == "$here" ]]; then
+		rm -rf "$here"
+	fi
+}
+trap cleanup EXIT
 cd "$repo"
 
 mode="full"
@@ -57,16 +73,24 @@ check=1
 push=0
 resume=0
 hold=0
+advance_clean=0
+allow_behind=0
+watch_run=1
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 		--status) mode="status"; shift ;;
+		--status-release) mode="status"; allow_behind=1; shift ;;
 		--rebuild-only) mode="rebuild"; shift ;;
 		--align) mode="align"; shift ;;
+		--triage) mode="triage"; shift ;;
+		--ship) mode="ship"; shift ;;
 		--upstream-rev) upstream_rev="$2"; shift 2 ;;
 		--offline|--no-fetch) fetch=0; shift ;;
 		--resume) resume=1; shift ;;
 		--hold-on-conflict) hold=1; shift ;;
+		--advance-clean) advance_clean=1; shift ;;
 		--no-check) check=0; shift ;;
+		--no-watch) watch_run=0; shift ;;
 		--push)
 			# next and main are built, pushed and released only by fork-sync.yml.
 			if [[ "${GITHUB_ACTIONS:-}" != "true" ]]; then
@@ -74,7 +98,7 @@ while [[ $# -gt 0 ]]; do
 				exit 2
 			fi
 			push=1; shift ;;
-		-h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+		-h|--help) sed -n '2,28p' "$0"; exit 0 ;;
 		*) echo "unknown argument: $1" >&2; exit 2 ;;
 	esac
 done
@@ -127,7 +151,7 @@ status() {
 		local ahead behind
 		behind="$(count main..upstream/main)"
 		printf '  %-30s %s  upstream/main has %s commit(s) main lacks\n' main "$(short main)" "$behind"
-		if [[ "$behind" -gt 0 ]]; then rc=1; fi
+		if [[ "$behind" -gt 0 && $allow_behind -eq 0 ]]; then rc=1; fi
 		# main mirrors upstream: a commit upstream lacks would ride into next under every branch.
 		ahead="$(count upstream/main..main)"
 		if [[ "$ahead" -gt 0 ]]; then
@@ -170,7 +194,13 @@ require_clean() {
 }
 
 tag_tips() {
-	stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+	local base_stamp suffix=0
+	base_stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+	stamp="$base_stamp"
+	while [[ -n "$(git tag -l "pre-sync/$stamp/*")" ]]; do
+		suffix=$((suffix + 1))
+		stamp="${base_stamp}-${suffix}"
+	done
 	for ref in "$@"; do
 		git rev-parse -q --verify "refs/heads/$ref" >/dev/null || { echo "missing local branch $ref" >&2; exit 1; }
 		git tag -m "state before sync $stamp" "pre-sync/$stamp/${ref//\//-}" "$ref"
@@ -187,6 +217,208 @@ refuse_stray() {
 		echo "next has $stray commit(s) that are on no branch; cherry-pick them onto the owning branch, then re-run:" >&2
 		git log --no-merges --format='  %h %s' next "${excludes[@]}" >&2
 		exit 1
+	fi
+}
+
+# Purely generated files that may be auto-regenerated when a rebase conflicts only on them.
+is_generated_file() {
+	case "$1" in
+		package-lock.json | \
+		packages/coding-agent/install-lock/package.json | \
+		packages/coding-agent/install-lock/package-lock.json | \
+		packages/coding-agent/schemas/*.schema.json | \
+		packages/coding-agent/docs/models-configuration.md)
+			return 0 ;;
+		*)
+			return 1 ;;
+	esac
+}
+
+# Attempt to resolve a paused rebase in `work_dir` when EVERY conflicted file is purely generated.
+# Returns 0 when resolved and staged (caller runs rebase --continue or --skip), 1 otherwise.
+try_resolve_generated_conflicts() {
+	local work_dir="$1"
+	local unmerged=() f
+	mapfile -t unmerged < <(git -C "$work_dir" diff --name-only --diff-filter=U)
+	[[ ${#unmerged[@]} -gt 0 ]] || return 1
+
+	local need_root_lock=0 need_install_lock=0 need_schemas=0 need_refs=0
+	for f in "${unmerged[@]}"; do
+		is_generated_file "$f" || return 1
+		case "$f" in
+			package-lock.json) need_root_lock=1 ;;
+			packages/coding-agent/install-lock/package.json|packages/coding-agent/install-lock/package-lock.json) need_install_lock=1 ;;
+			packages/coding-agent/schemas/*.schema.json) need_schemas=1 ;;
+			packages/coding-agent/docs/models-configuration.md) need_refs=1 ;;
+		esac
+	done
+
+	for f in "${unmerged[@]}"; do
+		git -C "$work_dir" checkout --ours -- "$f" >/dev/null 2>&1 ||
+			git -C "$work_dir" checkout --theirs -- "$f" >/dev/null 2>&1 || return 1
+	done
+
+	if [[ $need_root_lock -eq 1 ]]; then
+		(cd "$work_dir" && npm install --package-lock-only --ignore-scripts >/dev/null 2>&1) || return 1
+	fi
+	if [[ $need_install_lock -eq 1 ]]; then
+		[[ -f "$work_dir/scripts/generate-coding-agent-install-lock.mjs" ]] || return 1
+		(cd "$work_dir" && node scripts/generate-coding-agent-install-lock.mjs >/dev/null 2>&1) || return 1
+	fi
+	if [[ $need_schemas -eq 1 || $need_refs -eq 1 ]]; then
+		if [[ ! -d "$work_dir/node_modules" ]]; then
+			(cd "$work_dir" && npm ci --ignore-scripts >/dev/null 2>&1) || return 1
+		fi
+		if [[ $need_schemas -eq 1 ]]; then
+			(cd "$work_dir" && npm --prefix packages/coding-agent run generate:schemas >/dev/null 2>&1) || return 1
+		fi
+		if [[ $need_refs -eq 1 ]]; then
+			(cd "$work_dir" && npm --prefix packages/coding-agent run generate:references >/dev/null 2>&1) || return 1
+		fi
+	fi
+
+	# Stage the conflicted generated paths and verify any other modified tracked file is also generated.
+	git -C "$work_dir" add -- "${unmerged[@]}"
+	local extra=()
+	mapfile -t extra < <(git -C "$work_dir" diff --name-only)
+	for f in "${extra[@]+"${extra[@]}"}"; do
+		is_generated_file "$f" || return 1
+		git -C "$work_dir" add -- "$f"
+	done
+	[[ -z "$(git -C "$work_dir" diff --name-only --diff-filter=U)" ]] || return 1
+	return 0
+}
+
+# Rebase the checked-out branch in `work_dir` onto `target`, auto-resolving pure generated conflicts.
+# `probe_mode=1` disables GPG signing and hooks for fast read-only trials in a detached worktree.
+rebase_with_auto_generated() {
+	local work_dir="$1" target="$2" label="$3" probe_mode="${4:-0}"
+	local git_opts=()
+	if [[ $probe_mode -eq 1 ]]; then
+		git_opts=(-c commit.gpgsign=false -c core.hooksPath=/dev/null)
+	fi
+	if git -C "$work_dir" "${git_opts[@]}" rebase -q "$target" >/dev/null 2>&1; then
+		return 0
+	fi
+	local tries=0
+	while [[ $tries -lt 20 ]]; do
+		tries=$((tries + 1))
+		local unmerged_list
+		unmerged_list="$(git -C "$work_dir" diff --name-only --diff-filter=U | paste -sd ' ' -)"
+		if ! try_resolve_generated_conflicts "$work_dir"; then
+			return 1
+		fi
+		if [[ $probe_mode -eq 0 ]]; then
+			echo "  $label: auto-resolved generated conflict in $unmerged_list"
+		fi
+		if git -C "$work_dir" diff --cached --quiet; then
+			if git -C "$work_dir" "${git_opts[@]}" rebase --skip >/dev/null 2>&1; then
+				return 0
+			fi
+		else
+			if GIT_EDITOR=true git -C "$work_dir" "${git_opts[@]}" rebase --continue >/dev/null 2>&1; then
+				return 0
+			fi
+		fi
+	done
+	return 1
+}
+
+# List any FORK-INVARIANT markers in `branch` for the given files (indented, empty if none).
+list_fork_invariants() {
+	local branch="$1" indent="$2"
+	shift 2
+	[[ $# -gt 0 ]] || return 0
+	local hits
+	hits="$(git grep -n 'FORK-INVARIANT' "$branch" -- "$@" 2>/dev/null || true)"
+	[[ -n "$hits" ]] || return 0
+	while IFS= read -r line; do
+		[[ -n "$line" ]] || continue
+		# Strip leading `<branch>:` prefix from `git grep` output.
+		printf '%s! %s\n' "$indent" "${line#"$branch":}"
+	done <<< "$hits"
+}
+
+# Format one conflict line naming the fork commit, conflicted files, and up to 5 offending upstream commits.
+format_conflict_entry() {
+	local branch="$1" base_rev="$2" target_rev="$3" work_dir="$4"
+	local commit_desc cfiles=() up_commits="" inv_count=0
+	commit_desc="$(git -C "$work_dir" log -1 --format='%h %s' REBASE_HEAD)"
+	mapfile -t cfiles < <(git -C "$work_dir" diff --name-only --diff-filter=U)
+	if [[ ${#cfiles[@]} -gt 0 ]]; then
+		up_commits="$(git log --oneline -n 5 "$base_rev..$target_rev" -- "${cfiles[@]}" | paste -sd '; ' -)"
+		inv_count="$(git grep -c 'FORK-INVARIANT' "$branch" -- "${cfiles[@]}" 2>/dev/null | awk -F: '{s+=$NF} END{print s+0}')"
+	fi
+	local suffix=""
+	if [[ -n "$up_commits" ]]; then
+		suffix=" (upstream: $up_commits)"
+	fi
+	if [[ "$inv_count" -gt 0 ]]; then
+		suffix="${suffix} [has ${inv_count} FORK-INVARIANT marker(s)]"
+	fi
+	printf '%s: %s conflicts in %s%s' "$branch" "$commit_desc" "${cfiles[*]}" "$suffix"
+}
+
+ensure_probe_worktree() {
+	if [[ -z "$probe_wt" ]]; then
+		probe_wt="$(mktemp -d)"
+		git worktree add --detach -q "$probe_wt" main
+	fi
+}
+
+# Return 0 iff every listed branch rebases cleanly onto `target_rev` inside the detached probe worktree.
+probe_all_branches_clean() {
+	local target_rev="$1" b
+	ensure_probe_worktree
+	for b in "${branches[@]}"; do
+		git -C "$probe_wt" checkout -q --detach "$b"
+		if ! rebase_with_auto_generated "$probe_wt" "$target_rev" "$b" 1; then
+			git -C "$probe_wt" rebase --abort >/dev/null 2>&1 || true
+			return 1
+		fi
+	done
+	return 0
+}
+
+# Collect all conflict descriptions for `target_rev` (relative to `base_rev`) in the detached probe worktree.
+collect_probe_conflicts() {
+	local base_rev="$1" target_rev="$2" b
+	probe_conflicts=()
+	ensure_probe_worktree
+	for b in "${branches[@]}"; do
+		git -C "$probe_wt" checkout -q --detach "$b"
+		if ! rebase_with_auto_generated "$probe_wt" "$target_rev" "$b" 1; then
+			probe_conflicts+=("$(format_conflict_entry "$b" "$base_rev" "$target_rev" "$probe_wt")")
+			git -C "$probe_wt" rebase --abort >/dev/null 2>&1 || true
+		fi
+	done
+}
+
+# Binary-search `base_rev..target_rev` (first-parent) for the newest clean commit and first breaking commit.
+# Sets `best_clean_rev` (empty if none) and `first_breaking_rev`.
+find_last_clean_upstream() {
+	local base_rev="$1" target_rev="$2"
+	local candidates=()
+	mapfile -t candidates < <(git rev-list --reverse --first-parent "$base_rev..$target_rev")
+	best_clean_rev=""
+	first_breaking_rev="$target_rev"
+	[[ ${#candidates[@]} -gt 0 ]] || return 0
+
+	local lo=0 hi=$((${#candidates[@]} - 1)) best=-1 mid
+	while [[ $lo -le $hi ]]; do
+		mid=$(( (lo + hi) / 2 ))
+		if probe_all_branches_clean "${candidates[$mid]}"; then
+			best=$mid
+			lo=$((mid + 1))
+		else
+			hi=$((mid - 1))
+		fi
+	done
+	if [[ $best -ge 0 ]]; then
+		best_clean_rev="${candidates[$best]}"
+	fi
+	if [[ $((best + 1)) -lt ${#candidates[@]} ]]; then
+		first_breaking_rev="${candidates[$((best + 1))]}"
 	fi
 }
 
@@ -209,10 +441,11 @@ rebuild_next() {
 # script with the rebase in progress for a person to resolve. With it, the conflict is aborted and recorded
 # in `conflicts`, and the remaining branches are still tried so one run reports every conflict.
 rebase_branches() {
+	local base_rev="$1" target_rev="$2"
 	conflicts=()
 	for b in "${branches[@]}"; do
 		git checkout -q "$b"
-		if git rebase -q main; then
+		if rebase_with_auto_generated "$repo" main "$b" 0; then
 			echo "  $b -> $(short "$b") ($(count main..HEAD) commits)"
 			continue
 		fi
@@ -220,7 +453,7 @@ rebase_branches() {
 			echo "rebase of $b onto main failed; resolve it, 'git rebase --continue', then re-run with --offline --resume" >&2
 			exit 1
 		fi
-		conflicts+=("$b: $(git log -1 --format='%h %s' REBASE_HEAD) conflicts in $(git diff --name-only --diff-filter=U | paste -sd ' ')")
+		conflicts+=("$(format_conflict_entry "$b" "$base_rev" "$target_rev" "$repo")")
 		git rebase --abort
 	done
 }
@@ -235,31 +468,150 @@ restore_tips() {
 
 # Tell the run's reader that upstream is held back and which owning branches must be rebased by hand.
 report_hold() {
+	local held_at="$1" blocked_at="$2" blocked_label="$3"
+	shift 3
+	local items=("$@")
 	local line
-	echo "upstream held at main $(short main): these branches do not rebase cleanly onto $upstream_rev ($(short "$upstream_rev")):" >&2
-	for line in "${conflicts[@]}"; do echo "  $line" >&2; done
+	local blocked_desc="$blocked_label"
+	if [[ "$blocked_label" != "$(short "$blocked_at")" ]]; then
+		blocked_desc="$blocked_label ($(short "$blocked_at"))"
+	fi
+	echo "upstream held at main $(short "$held_at"): these branches do not rebase cleanly onto $blocked_desc:" >&2
+	for line in "${items[@]}"; do echo "  $line" >&2; done
 	echo "fix: on each branch, git fetch upstream && git rebase upstream/main, resolve, test, git push --force-with-lease origin <branch>" >&2
 	[[ "${GITHUB_ACTIONS:-}" == "true" ]] || return 0
-	for line in "${conflicts[@]}"; do echo "::warning title=upstream held back::$line"; done
+	for line in "${items[@]}"; do echo "::warning title=upstream held back::$line"; done
 	if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
 		{
-			echo "### Upstream held at main $(short main)"
-			echo "These branches do not rebase cleanly onto \`$upstream_rev\` ($(short "$upstream_rev")). Pre-sync refs were restored; next was not rebuilt or pushed."
-			for line in "${conflicts[@]}"; do echo "- $line"; done
+			echo "### Upstream held at main $(short "$held_at")"
+			echo "Blocked at \`$blocked_label\` ($(git log -1 --format='%h %s' "$blocked_at"))."
+			for line in "${items[@]}"; do echo "- $line"; done
 			echo
-			echo "Fix: on each branch, \`git fetch upstream && git rebase upstream/main\`, resolve, test, \`git push --force-with-lease origin <branch>\`. Then dispatch fork-sync.yml; a fork/tooling push starts it automatically."
+			echo "Fix: run \`.fork/sync.sh --triage\`, rebase each listed branch onto \`upstream/main\`, resolve, test, then \`.fork/sync.sh --ship\` (or \`git push --force-with-lease origin <branch>\` + \`gh workflow run fork-sync.yml --repo JangMan-J/pi\`)."
 		} >> "$GITHUB_STEP_SUMMARY"
 	fi
 }
 
 # Install dependencies and hydrate model data when the rebuilt next changed them since `prev`.
 prepare_for_check() {
-	local prev="$1"
+	local prev="$1" hydrate_mode="${2:-live}"
 	if [[ ! -d node_modules ]] || [[ -n "$(git diff --name-only "$prev" next -- package.json package-lock.json 'packages/*/package.json' 'apps/*/package.json')" ]]; then
 		npm ci --ignore-scripts
 	fi
-	# Live sources first; backfill only tsc-referenced retired entries from nix/model-catalog.json if models.dev moved ahead of upstream tests.
-	node "$here/hydrate-models.mjs"
+	# Live sources first (with local cache fallback outside CI); --rebuild-only uses --cached locally.
+	if [[ "$hydrate_mode" == "cached" && "${GITHUB_ACTIONS:-}" != "true" ]]; then
+		node "$here/hydrate-models.mjs" --cached
+	else
+		node "$here/hydrate-models.mjs"
+	fi
+}
+
+triage() {
+	for ref in main "${branches[@]}"; do
+		git rev-parse -q --verify "refs/heads/$ref" >/dev/null || { echo "missing local branch $ref; run .fork/sync.sh --align first" >&2; exit 1; }
+	done
+	if [[ $fetch -eq 1 ]]; then
+		git fetch -q --prune upstream
+	fi
+	git rev-parse -q --verify "$upstream_rev^{commit}" >/dev/null || { echo "cannot resolve $upstream_rev" >&2; exit 1; }
+	local behind
+	behind="$(count "main..$upstream_rev")"
+	echo "fork triage: main $(short main) -> $upstream_rev ($(short "$upstream_rev"), $behind upstream commit(s))"
+	if [[ "$behind" -eq 0 ]]; then
+		echo "main is already at $upstream_rev; nothing to triage"
+		return 0
+	fi
+	local upstream_files
+	upstream_files="$(git diff --name-only "main..$upstream_rev" | sort)"
+	ensure_probe_worktree
+	local rc=0 b n_commits branch_files overlap any_overlap=0
+	for b in "${branches[@]}"; do
+		n_commits="$(count "main..$b")"
+		git -C "$probe_wt" checkout -q --detach "$b"
+		if rebase_with_auto_generated "$probe_wt" "$upstream_rev" "$b" 1; then
+			printf '  OK       %-28s (%2s commits)\n' "$b" "$n_commits"
+		else
+			rc=1
+			local detail
+			detail="$(format_conflict_entry "$b" main "$upstream_rev" "$probe_wt")"
+			git -C "$probe_wt" rebase --abort >/dev/null 2>&1 || true
+			printf '  CONFLICT %-28s (%2s commits)  %s\n' "$b" "$n_commits" "$detail"
+		fi
+		branch_files="$(git diff --name-only "main..$b" | sort)"
+		overlap="$(comm -12 <(printf '%s\n' "$upstream_files") <(printf '%s\n' "$branch_files") || true)"
+		if [[ -n "$overlap" ]]; then
+			any_overlap=1
+			echo "           overlapping files touched by both $b and upstream:"
+			while IFS= read -r file; do
+				[[ -n "$file" ]] || continue
+				local ups
+				ups="$(git log --oneline -n 3 "main..$upstream_rev" -- "$file" | paste -sd '; ' -)"
+				printf '             - %s  (%s)\n' "$file" "$ups"
+				list_fork_invariants "$b" "               " "$file"
+			done <<< "$overlap"
+		fi
+	done
+	if [[ $any_overlap -eq 1 ]]; then
+		echo "note: FORK-INVARIANT began 2026-12-02 (upstream a2195fa3a); unmarked overlapping files may still hold legacy fork invariants, so absence of FORK-INVARIANT does not mean an override is safe to drop."
+	fi
+	return $rc
+}
+
+ship_branches() {
+	if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+		echo "Refused: --ship is for local machines; GitHub Actions uses --push." >&2
+		exit 2
+	fi
+	require_clean
+	git fetch -q --prune origin
+	local feat_moved=() tooling_moved=0 b
+	for b in "${branches[@]}"; do
+		git rev-parse -q --verify "refs/heads/$b" >/dev/null || continue
+		if ! git rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null ||
+			[[ "$(git rev-parse "$b")" != "$(git rev-parse "origin/$b")" ]]; then
+			if [[ "$b" == "fork/tooling" ]]; then
+				tooling_moved=1
+			else
+				feat_moved+=("$b")
+			fi
+		fi
+	done
+	if [[ ${#feat_moved[@]} -eq 0 && $tooling_moved -eq 0 ]]; then
+		echo "no owning branch differs from origin; nothing to push"
+		return 0
+	fi
+	if [[ ${#feat_moved[@]} -gt 0 ]]; then
+		echo "pushing owning branches: ${feat_moved[*]}"
+		git push --force-with-lease origin "${feat_moved[@]}"
+	fi
+	local prev_run_id=""
+	prev_run_id="$(gh run list --repo JangMan-J/pi --workflow fork-sync.yml --limit 1 --json databaseId --jq '.[0].databaseId // ""' 2>/dev/null || true)"
+	if [[ $tooling_moved -eq 1 ]]; then
+		echo "pushing fork/tooling (starts fork-sync.yml automatically)"
+		git push --force-with-lease origin fork/tooling
+	else
+		echo "dispatching fork-sync.yml"
+		gh workflow run fork-sync.yml --repo JangMan-J/pi
+	fi
+	if [[ $watch_run -eq 0 ]]; then
+		echo "dispatched; watch with: gh run watch --repo JangMan-J/pi"
+		return 0
+	fi
+	local run_id="" attempt
+	for attempt in $(seq 1 15); do
+		sleep 2
+		run_id="$(gh run list --repo JangMan-J/pi --workflow fork-sync.yml --limit 1 --json databaseId --jq '.[0].databaseId // ""' 2>/dev/null || true)"
+		if [[ -n "$run_id" && "$run_id" != "$prev_run_id" ]]; then
+			break
+		fi
+	done
+	if [[ -z "$run_id" || "$run_id" == "$prev_run_id" ]]; then
+		echo "could not find the new fork-sync.yml run; check with: gh run list --repo JangMan-J/pi --workflow fork-sync.yml" >&2
+		exit 1
+	fi
+	echo "watching fork-sync.yml run $run_id"
+	gh run watch "$run_id" --repo JangMan-J/pi --exit-status
+	align_refs
 }
 
 align_refs() {
@@ -322,6 +674,12 @@ case "$mode" in
 		require_clean
 		align_refs
 		;;
+	triage)
+		triage
+		;;
+	ship)
+		ship_branches
+		;;
 	rebuild)
 		require_clean
 		for ref in main "${branches[@]}"; do
@@ -334,7 +692,7 @@ case "$mode" in
 			tag_tips next
 			prev_next="$(git rev-parse next)"
 			rebuild_next
-			[[ $check -eq 0 ]] || prepare_for_check "$prev_next"
+			[[ $check -eq 0 ]] || prepare_for_check "$prev_next" cached
 		fi
 		[[ $check -eq 0 ]] || "$repo/.fork/check.sh" focused
 		[[ $push -eq 0 ]] || push_all
@@ -353,15 +711,52 @@ case "$mode" in
 			exit 0
 		fi
 		[[ $resume -eq 1 ]] || refuse_stray
+		prev_main="$(git rev-parse main)"
 		tag_tips main next "${branches[@]}"
 		git checkout -q main
 		git merge --ff-only "$upstream_rev"
 		echo "main -> $(short main)"
-		rebase_branches
+		rebase_branches "$prev_main" "$upstream_rev"
+		held_after_advance=0
+		held_conflicts=()
+		held_blocked_rev="$upstream_rev"
 		if [[ ${#conflicts[@]} -gt 0 ]]; then
 			restore_tips
-			report_hold
-			exit 1
+			if [[ $advance_clean -eq 1 ]]; then
+				find_last_clean_upstream "$prev_main" "$upstream_rev"
+				if [[ -n "$best_clean_rev" ]]; then
+					collect_probe_conflicts "$best_clean_rev" "$first_breaking_rev"
+					if [[ ${#probe_conflicts[@]} -gt 0 ]]; then
+						held_conflicts=("${probe_conflicts[@]}")
+						held_blocked_rev="$first_breaking_rev"
+					else
+						held_conflicts=("${conflicts[@]}")
+						held_blocked_rev="$upstream_rev"
+					fi
+					echo "advancing to last clean upstream commit $(short "$best_clean_rev") (first conflict at $(short "$held_blocked_rev"))"
+					git checkout -q main
+					git merge --ff-only "$best_clean_rev"
+					echo "main -> $(short main)"
+					rebase_branches "$prev_main" "$best_clean_rev"
+					if [[ ${#conflicts[@]} -gt 0 ]]; then
+						restore_tips
+						report_hold "$prev_main" "$upstream_rev" "$upstream_rev" "${conflicts[@]}"
+						exit 1
+					fi
+					held_after_advance=1
+				else
+					collect_probe_conflicts "$prev_main" "$first_breaking_rev"
+					if [[ ${#probe_conflicts[@]} -gt 0 ]]; then
+						report_hold "$prev_main" "$first_breaking_rev" "$(short "$first_breaking_rev")" "${probe_conflicts[@]}"
+					else
+						report_hold "$prev_main" "$upstream_rev" "$upstream_rev" "${conflicts[@]}"
+					fi
+					exit 1
+				fi
+			else
+				report_hold "$prev_main" "$upstream_rev" "$upstream_rev" "${conflicts[@]}"
+				exit 1
+			fi
 		fi
 		# An unchanged main and current next need no rebuild; the existing release stands.
 		if [[ -z "$(missing_from_next)" && "$(stray_on_next)" -eq 0 ]]; then
@@ -370,8 +765,10 @@ case "$mode" in
 		else
 			rebuild_next
 			if [[ $check -ne 0 ]]; then
-				prepare_for_check "refs/tags/pre-sync/$stamp/next^{commit}"
+				prepare_for_check "refs/tags/pre-sync/$stamp/next^{commit}" live
 				if [[ $push -ne 0 ]]; then
+					# Match upstream CI order: build workspace packages before npm run check so dist/ exists.
+					npm run build:offline
 					npm run check
 					git diff --exit-code || { echo "npm run check changed files; fix them on their owning branch" >&2; exit 1; }
 				fi
@@ -379,5 +776,9 @@ case "$mode" in
 			fi
 		fi
 		[[ $push -eq 0 ]] || push_all
+		if [[ $held_after_advance -eq 1 ]]; then
+			report_hold "$(git rev-parse main)" "$held_blocked_rev" "$(short "$held_blocked_rev")" "${held_conflicts[@]}"
+			exit 3
+		fi
 		;;
 esac
