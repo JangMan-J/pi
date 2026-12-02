@@ -73,20 +73,40 @@ jobs:
 
       - name: Sync with upstream
         id: sync
-        # sync.sh rebuilds next, hydrates model data, and runs npm run check + .fork/check.sh focused when upstream or
-        # a branch moved. Any rebase conflict restores the pre-sync refs, reports every conflicting branch, and fails.
+        # sync.sh auto-resolves pure generated-file conflicts, builds before checking (matching upstream CI),
+        # and with --advance-clean advances main/next up to the last clean upstream commit when a newer
+        # upstream commit conflicts (exit 3: pushed and checked, still held before upstream/main).
         run: |
           before="$(git rev-parse next)"
-          if [ "$PUBLISH" = "true" ]; then .fork/sync.sh --hold-on-conflict --push; else echo "dry run: no push"; .fork/sync.sh --hold-on-conflict; fi
+          set +e
+          if [ "$PUBLISH" = "true" ]; then
+            .fork/sync.sh --hold-on-conflict --advance-clean --push
+          else
+            echo "dry run: no push"
+            .fork/sync.sh --hold-on-conflict --advance-clean
+          fi
+          rc=$?
+          set -e
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+            exit "$rc"
+          fi
+          if [ "$rc" -eq 3 ]; then
+            echo "held=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "held=false" >> "$GITHUB_OUTPUT"
+          fi
           if [ "$(git rev-parse next)" != "$before" ] && [ "$PUBLISH" = "true" ]; then
             echo "checked=true" >> "$GITHUB_OUTPUT"
+            echo "built=true" >> "$GITHUB_OUTPUT"
           else
             echo "checked=false" >> "$GITHUB_OUTPUT"
+            echo "built=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Require every branch on current upstream
-        # The release gate for every pusher: current main, every branch on it, and no stale or stray commits on next.
-        run: .fork/sync.sh --status
+      - name: Require clean fork layout before release
+        # Every branch must be rebased on main, main must contain no non-upstream commits, and next must have
+        # no stale or stray commits. Allows main to sit at the last clean upstream commit when --advance-clean held.
+        run: .fork/sync.sh --status-release
 
       - name: Decide whether next needs a release
         id: release
@@ -104,8 +124,8 @@ jobs:
           fi
 
       - name: Build
-        # sync.sh already installed dependencies and hydrated model data when it rebuilt next; these guards cover a run that did not.
-        if: steps.release.outputs.needed == 'true'
+        # sync.sh already installed dependencies, hydrated model data, and built when it rebuilt next; these guards cover a run that did not.
+        if: steps.release.outputs.needed == 'true' && steps.sync.outputs.built != 'true'
         run: |
           [ -d node_modules ] || npm ci --ignore-scripts
           npm --prefix packages/ai run check:model-data >/dev/null 2>&1 || node .fork/hydrate-models.mjs
@@ -140,6 +160,10 @@ jobs:
           gh release list --limit 100 --json tagName,createdAt \
             --jq '[.[] | select(.tagName | startswith("next-"))] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
             while read -r old; do gh release delete "$old" --yes --cleanup-tag; done
+
+      - name: Require every branch on current upstream
+        # Fail after publishing any clean intermediate advance so held upstream commits are never silent.
+        run: .fork/sync.sh --status
 
       - name: Status
         # A failed step can leave a rebase or merge in progress on a branch without .fork/; fork/tooling has it,
