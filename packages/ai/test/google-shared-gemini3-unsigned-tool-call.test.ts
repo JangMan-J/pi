@@ -302,6 +302,14 @@ describe("google-shared convertMessages — Gemini 3 unsigned tool calls", () =>
 		expect(functionCallParts[0]?.thoughtSignature).toBe(urlSafeSig);
 	});
 
+	it("rejects the skip_thought_signature_validator sentinel despite URL-safe base64 characters", () => {
+		const model = makeGemini3Model("google-vertex", "google-vertex", "gemini-4-hydrogen");
+		const contents = convertMessages(model, normalizeContext(makeContext(model, "skip_thought_signature_validator")));
+
+		expect(contents).toEqual(OBSERVED_CONTENTS);
+		expect(JSON.stringify(contents)).not.toContain("skip_thought_signature_validator");
+	});
+
 	it("replays unsigned calls as function calls for non-Gemini-3 models", () => {
 		const model = makeGemini3Model("google-generative-ai", "google", "gemini-2.5-flash");
 		const contents = convertMessages(model, normalizeContext(makeContext({ ...model, id: "other-model" })));
