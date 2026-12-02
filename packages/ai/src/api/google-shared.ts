@@ -210,7 +210,8 @@ export function retainThoughtSignature(existing: string | undefined, incoming: s
 const base64SignaturePattern = /^[A-Za-z0-9+/_-]+={0,2}$/;
 
 function isValidThoughtSignature(signature: string | undefined): boolean {
-	if (!signature) return false;
+	// The bypass sentinel is 32 chars of [a-z_], which matches URL-safe base64; never replay it as a real signature.
+	if (!signature || signature === "skip_thought_signature_validator") return false;
 	if (signature.length % 4 !== 0) return false;
 	return base64SignaturePattern.test(signature);
 }
