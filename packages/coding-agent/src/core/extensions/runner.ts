@@ -9,7 +9,6 @@ import {
 	type Model,
 	type Provider,
 	type ProviderHeaders,
-	type Usage,
 } from "@earendil-works/pi-ai";
 import type { KeyId } from "@earendil-works/pi-tui";
 import { type Theme, theme } from "../../modes/interactive/theme/theme.ts";
@@ -18,7 +17,7 @@ import type { ResourceDiagnostic } from "../diagnostics.ts";
 import type { KeybindingsConfig } from "../keybindings.ts";
 import type { ModelRegistry } from "../model-registry.ts";
 import type { ScopedModel } from "../model-resolver.ts";
-import type { SessionManager, UsageEntry } from "../session-manager.ts";
+import type { SessionManager } from "../session-manager.ts";
 import {
 	type BuildSystemPromptOptions,
 	buildSystemPrompt,
@@ -442,7 +441,6 @@ export class ExtensionRunner {
 			registerVirtualModel?: (definition: VirtualModelDefinition) => void;
 			unregisterVirtualModel?: (provider: string, id: string) => void;
 			setVirtualModelState?: (provider: string, id: string, state: unknown) => void;
-			appendUsage?: (kind: string, provider: string, model: string, usage: Usage, note?: string) => UsageEntry;
 		},
 	): void {
 		// Copy actions into the shared runtime (all extension APIs reference this)
@@ -470,9 +468,7 @@ export class ExtensionRunner {
 				const data: VirtualModelStateData = { provider, modelId, state: nextState };
 				this.sessionManager.appendCustomEntry(VIRTUAL_MODEL_STATE_ENTRY, data);
 			});
-		this.runtime.appendUsage =
-			providerActions?.appendUsage ??
-			((kind, provider, model, usage, note) => this.sessionManager.appendUsage(kind, provider, model, usage, note));
+		this.runtime.appendUsage = actions.appendUsage;
 		this.runtime.createContext = () => this.createContext();
 
 		// Context actions (required)
