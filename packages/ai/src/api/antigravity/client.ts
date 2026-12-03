@@ -13,7 +13,7 @@ const ENDPOINTS = [
 	"https://cloudcode-pa.googleapis.com",
 ];
 // The server gates fetchAvailableModels on this client version: clients < 1.3.0
-// are served a stale catalog (no gemini-4-argon). Pin a newer client with
+// Older client versions (< 1.3.0) are served a stale catalog by fetchAvailableModels. Pin a newer client with
 // ANTIGRAVITY_CLIENT_VERSION (bare X.Y.Z, NOAGY_CLIENT_VERSION also works),
 // or override the whole header with ANTIGRAVITY_USER_AGENT.
 export const ANTIGRAVITY_CLIENT_VERSION_ENV = "ANTIGRAVITY_CLIENT_VERSION";
@@ -185,19 +185,6 @@ export async function fetchAvailableModelsCatalog(
 
 function buildModelMatchRegex(requestedId: string): RegExp {
 	const req = requestedId.toLowerCase();
-	// Display names from fetchAvailableModels (keys are the real runtime ids):
-	//   gemini-3.8-flash-low       → "Gemini 3.8 Flash (Low)"
-	//   gemini-3.8-flash-medium    → "Gemini 3.8 Flash (Medium)"
-	//   gemini-3.8-flash-high      → "Gemini 3.8 Flash (High)"
-	//   gemini-3.7-flash-low       → "Gemini 3.7 Flash (Low)"
-	//   gemini-3.7-flash-medium    → "Gemini 3.7 Flash (Medium)"
-	//   gemini-3.7-flash-high      → "Gemini 3.7 Flash (High)"
-	//   gemini-3.6-flash-low       → "Gemini 3.6 Flash (Low)"
-	//   gemini-3.6-flash-medium    → "Gemini 3.6 Flash (Medium)"
-	//   gemini-3.6-flash-high      → "Gemini 3.6 Flash (High)"
-	//   gemini-3.5-flash-extra-low → "Gemini 3.5 Flash (Low)"
-	//   gemini-3.5-flash-low       → "Gemini 3.5 Flash (Medium)"
-	//   gemini-3-flash-agent       → "Gemini 3.5 Flash (High)"
 	if (req === "gemini-4-neon-low") return /gemini[- ]4[- ]neon \(low\)/i;
 	if (req === "gemini-4-neon-medium") return /gemini[- ]4[- ]neon \(medium\)/i;
 	if (req === "gemini-4-neon-high") return /gemini[- ]4[- ]neon \(high\)/i;
@@ -209,29 +196,8 @@ function buildModelMatchRegex(requestedId: string): RegExp {
 	if (req === "gemini-4-carbon-low") return /gemini[- ]4[- ]carbon \(low\)/i;
 	if (req === "gemini-4-carbon-medium") return /gemini[- ]4[- ]carbon \(medium\)/i;
 	if (req === "gemini-4-carbon-high") return /gemini[- ]4[- ]carbon \(high\)/i;
-	if (req === "gemini-4-argon-low") return /gemini[- ]4[- ]argon \(low\)/i;
-	if (req === "gemini-4-argon-medium") return /gemini[- ]4[- ]argon \(medium\)/i;
-	if (req === "gemini-4-argon-high") return /gemini[- ]4[- ]argon \(high\)/i;
-	if (req === "gemini-3.8-flash-low") return /gemini[- ]3\.8[- ]flash \(low\)/i;
-	if (req === "gemini-3.8-flash-medium") return /gemini[- ]3\.8[- ]flash \(medium\)/i;
-	if (req === "gemini-3.8-flash-high") return /gemini[- ]3\.8[- ]flash \(high\)/i;
-	if (req === "gemini-3.7-flash-low") return /gemini[- ]3\.7[- ]flash \(low\)/i;
-	if (req === "gemini-3.7-flash-medium") return /gemini[- ]3\.7[- ]flash \(medium\)/i;
-	if (req === "gemini-3.7-flash-high") return /gemini[- ]3\.7[- ]flash \(high\)/i;
-	if (req === "gemini-3.6-flash-low") return /gemini[- ]3\.6[- ]flash \(low\)/i;
-	if (req === "gemini-3.6-flash-medium") return /gemini[- ]3\.6[- ]flash \(medium\)/i;
-	if (req === "gemini-3.6-flash-high") return /gemini[- ]3\.6[- ]flash \(high\)/i;
-	if (req === "gemini-3.5-flash-extra-low") return /gemini[- ]3\.5[- ]flash \(low\)/i;
-	if (req === "gemini-3.5-flash-low" || req === "gemini-3.5-flash-medium")
-		return /gemini[- ]3\.5[- ]flash \(medium\)/i;
-	if (req === "gemini-3.5-flash-high" || req === "gemini-3-flash-agent") return /gemini[- ]3\.5[- ]flash \(high\)/i;
 	if (req.includes("claude-opus-5-5")) return /claude.*opus.*5\.5/i;
 	if (req.includes("claude-sonnet-5-5")) return /claude.*sonnet.*5\.5/i;
-	if (req.includes("claude-opus-4-6")) return /claude.*opus.*4\.6/i;
-	if (req.includes("claude-sonnet-4-6")) return /claude.*sonnet.*4\.6/i;
-	if (req.includes("gpt-oss-120b")) return /gpt.*oss.*120b/i;
-	if (req === "gemini-3.1-pro-low") return /gemini[- ]3\.1[- ]pro \(low\)/i;
-	if (req === "gemini-3.1-pro-high" || req === "gemini-pro-agent") return /gemini[- ]3\.1[- ]pro \(high\)/i;
 	const escaped = req.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/-/g, "[- ]");
 	return new RegExp(escaped, "i");
 }
