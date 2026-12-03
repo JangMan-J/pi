@@ -42,6 +42,7 @@ import type {
 	RegisteredCommand,
 	ToolDefinition,
 	ToolRendererResolver,
+	UsageRecord,
 } from "./types.ts";
 
 const require = createRequire(import.meta.url);
@@ -188,6 +189,7 @@ export function createExtensionRuntime(): ExtensionRuntime {
 		sendMessage: notInitialized,
 		sendUserMessage: notInitialized,
 		appendEntry: notInitialized,
+		appendUsage: notInitialized,
 		setSessionName: notInitialized,
 		getSessionName: notInitialized,
 		setLabel: notInitialized,
@@ -252,7 +254,6 @@ export function createExtensionRuntime(): ExtensionRuntime {
 			);
 		},
 		setVirtualModelState: notInitialized,
-		appendUsage: notInitialized,
 	};
 
 	return runtime;
@@ -420,6 +421,11 @@ function createExtensionAPI(
 			runtime.appendEntry(customType, data);
 		},
 
+		appendUsage(record: UsageRecord): void {
+			assertActive();
+			runtime.appendUsage(record);
+		},
+
 		setSessionName(name: string): void {
 			assertActive();
 			runtime.setSessionName(name);
@@ -555,11 +561,6 @@ function createExtensionAPI(
 		setVirtualModelState<TState>(provider: string, id: string, nextState: TState) {
 			assertActive();
 			runtime.setVirtualModelState(provider, id, nextState);
-		},
-
-		appendUsage(kind, provider, model, usage, note) {
-			assertActive();
-			return runtime.appendUsage(kind, provider, model, usage, note);
 		},
 
 		events: {

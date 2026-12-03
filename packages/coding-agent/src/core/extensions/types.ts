@@ -1815,6 +1815,12 @@ export interface ExtensionAPI {
 	/** Append a custom entry to the session for state persistence (not sent to LLM). */
 	appendEntry<T = unknown>(customType: string, data?: T): void;
 
+	/**
+	 * Record model usage that the session's own messages do not carry, such as a subagent's run in its
+	 * own session. Session totals and the footer count it; it is not sent to the LLM.
+	 */
+	appendUsage(record: UsageRecord): void;
+
 	// =========================================================================
 	// Session Metadata
 	// =========================================================================
@@ -1984,9 +1990,6 @@ export interface ExtensionAPI {
 
 	/** Persist updated router state on the current session branch for a virtual model. */
 	setVirtualModelState<TState = unknown>(provider: string, id: string, state: TState): void;
-
-	/** Record sidecar or background helper model usage in the session without adding a conversation message. */
-	appendUsage(kind: string, provider: string, model: string, usage: Usage, note?: string): UsageEntry;
 
 	/** Shared event bus for extension communication. */
 	events: EventBus;
@@ -2198,6 +2201,11 @@ export type SendUserMessageHandler = (
 
 export type AppendEntryHandler = <T = unknown>(customType: string, data?: T) => void;
 
+/** Usage recorded with `pi.appendUsage()`: `kind` names its source (e.g. "subagent"), `note` qualifies it. */
+export type UsageRecord = Pick<UsageEntry, "kind" | "provider" | "model" | "usage" | "note">;
+
+export type AppendUsageHandler = (record: UsageRecord) => void;
+
 export type SetSessionNameHandler = (name: string) => void;
 
 export type GetSessionNameHandler = () => string | undefined;
@@ -2272,7 +2280,6 @@ export interface ExtensionRuntimeState {
 	registerVirtualModel: (definition: VirtualModelDefinition, extensionPath?: string) => void;
 	unregisterVirtualModel: (provider: string, id: string) => void;
 	setVirtualModelState: (provider: string, id: string, state: unknown) => void;
-	appendUsage: (kind: string, provider: string, model: string, usage: Usage, note?: string) => UsageEntry;
 }
 
 /**
@@ -2283,6 +2290,7 @@ export interface ExtensionActions {
 	sendMessage: SendMessageHandler;
 	sendUserMessage: SendUserMessageHandler;
 	appendEntry: AppendEntryHandler;
+	appendUsage: AppendUsageHandler;
 	setSessionName: SetSessionNameHandler;
 	getSessionName: GetSessionNameHandler;
 	setLabel: SetLabelHandler;

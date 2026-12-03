@@ -132,7 +132,6 @@ import {
 	type SessionEntry,
 	SessionManager,
 	type SessionProjection,
-	type UsageEntry,
 } from "./session-manager.ts";
 import {
 	applyToolModifiers,
@@ -1608,13 +1607,6 @@ export class AgentSession {
 	/** Persist updated router state on the current session branch for a virtual model. */
 	setVirtualModelState<TState = unknown>(provider: string, id: string, state: TState): SessionEntry | undefined {
 		return this._virtualRoutes.setVirtualModelState(provider, id, state);
-	}
-
-	/** Record sidecar or background helper model usage in the session without adding a conversation message. */
-	appendUsage(kind: string, provider: string, model: string, usage: Usage, note?: string): UsageEntry {
-		const entry = this.sessionManager.appendUsage(kind, provider, model, usage, note);
-		this._emit({ type: "entry_appended", entry });
-		return entry;
 	}
 
 	/** Snapshot unexpired prompt-cache state across physical models on the current session branch. */
@@ -3690,6 +3682,10 @@ export class AgentSession {
 						this._emit({ type: "entry_appended", entry });
 					}
 				},
+				appendUsage: ({ kind, provider, model, usage, note }) => {
+					const entry = this.sessionManager.appendUsage(kind, provider, model, usage, note);
+					this._emit({ type: "entry_appended", entry });
+				},
 				setSessionName: (name) => {
 					this.setSessionName(name);
 				},
@@ -3773,7 +3769,6 @@ export class AgentSession {
 				setVirtualModelState: (provider, id, state) => {
 					this.setVirtualModelState(provider, id, state);
 				},
-				appendUsage: (kind, provider, model, usage, note) => this.appendUsage(kind, provider, model, usage, note),
 			},
 		);
 	}
