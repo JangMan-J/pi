@@ -15,7 +15,6 @@ import {
 	friendlyAntigravityError,
 	mapStopReason,
 	requiresThoughtSignature,
-	SKIP_THOUGHT_SIGNATURE_VALIDATOR,
 } from "../src/api/antigravity/stream.ts";
 import { stream, streamSimple } from "../src/api/antigravity-api.ts";
 import { InMemoryCredentialStore } from "../src/auth/credential-store.ts";
@@ -41,7 +40,7 @@ const context = normalizeContext({
 const apiKey = JSON.stringify({ token: credential.access, projectId: credential.projectId });
 const model = antigravityProvider()
 	.getModels()
-	.find((model) => model.id === "gemini-3.8-flash")!;
+	.find((model) => model.id === "gemini-4-carbon")!;
 
 /** Matches a user turn wrapped the way the official Antigravity CLI wraps them on the wire. */
 const wrappedUserText = (text: string) =>
@@ -61,13 +60,9 @@ function response(parts: unknown[] = [{ text: "native-ok" }], finishReason = "ST
 afterEach(() => vi.unstubAllGlobals());
 
 describe("native Antigravity", () => {
-	it.each([
-		["gemini-3.8-flash", undefined],
-		["gemini-3.8-flash", "YWJjZA=="],
-		["gemini-4-carbon", "YWJjZA=="],
-		["gemini-3.8-flash", "invalid"],
-		["claude-opus-4-6", "YWJjZA=="],
-	] as const)("preserves structured tool history from %s with signature %s", (sourceModel, signature) => {
+	it("replays a signed Gemini tool call and its successful result natively across same-provider Gemini models", () => {
+		const sourceModel = "gemini-4-hydrogen";
+		const signature = "YWJjZA==";
 		const history = normalizeContext({
 			messages: [
 				{ role: "user", content: "Read it", timestamp: 1 },
@@ -106,17 +101,14 @@ describe("native Antigravity", () => {
 				},
 			],
 		});
-		expect(convertMessages(model, history, "gemini-3.8-flash-low")).toEqual([
+		expect(convertMessages(model, history, "gemini-4-carbon-low")).toEqual([
 			{ role: "user", parts: [{ text: wrappedUserText("Read it") }] },
 			{
 				role: "model",
 				parts: [
 					{
 						functionCall: { name: "read", args: { path: "a.txt" }, id: "call_1" },
-						thoughtSignature:
-							sourceModel.startsWith("gemini-") && signature === "YWJjZA=="
-								? signature
-								: SKIP_THOUGHT_SIGNATURE_VALIDATOR,
+						thoughtSignature: signature,
 					},
 				],
 			},
@@ -156,14 +148,14 @@ describe("native Antigravity", () => {
 			normalizeContext({ systemPrompt: "System", messages: [{ role: "user", content: text, timestamp: 1 }] }),
 			"project",
 			{},
-			"gemini-3.8-flash-low",
+			"gemini-4-carbon-low",
 		);
 		expect(request.request.contents).toEqual([{ role: "user", parts: [{ text: wrappedUserText(text) }] }]);
 		expect(request.request.systemInstruction).toEqual({ role: "user", parts: [{ text: "System" }] });
 	});
 	it("is a built-in provider without any extension", () => {
 		const models = builtinModels();
-		expect(models.getModel("antigravity", "gemini-3.8-flash")?.api).toBe("antigravity-api");
+		expect(models.getModel("antigravity", "gemini-4-carbon")?.api).toBe("antigravity-api");
 		expect(models.getProvider("antigravity")?.auth.oauth?.isSubscription).toBe(true);
 	});
 
@@ -202,7 +194,7 @@ describe("native Antigravity", () => {
 		expect(result.content[0]).toMatchObject({ type: "text", text: "native-ok" });
 		expect(body).toMatchObject({
 			project: "test-project",
-			model: "gemini-3.8-flash-high",
+			model: "gemini-4-carbon-high",
 			testMarker: true,
 			request: { systemInstruction: { parts: [{ text: "Be concise." }] } },
 		});
@@ -289,7 +281,7 @@ describe("native Antigravity", () => {
 				},
 			],
 		});
-		const request = await buildRequest(model, next, "test-project", {}, "gemini-3.8-flash-low");
+		const request = await buildRequest(model, next, "test-project", {}, "gemini-4-carbon-low");
 		expect(JSON.stringify(request.request.contents)).toContain("functionResponse");
 		expect(JSON.stringify(request.request.contents)).toContain("YWJjZA==");
 	});
@@ -463,7 +455,7 @@ describe("server-rejected text", () => {
 				"You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
 			messages: [{ role: "user", content: "test", timestamp: 1 }],
 		});
-		const request = await buildRequest(model, ctx, "project", {}, "gemini-3.8-flash-low");
+		const request = await buildRequest(model, ctx, "project", {}, "gemini-4-carbon-low");
 		expect(request.request.systemInstruction.parts).toEqual([
 			{
 				text: "<identity>\nYou are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.\nYou are working with a USER to solve their task.\nThe USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.\n</identity>\nHelp users inspect files, run commands, and modify code.",
@@ -481,7 +473,7 @@ describe("server-rejected text", () => {
 				normalizeContext({ systemPrompt: variant, messages: user }),
 				"project",
 				{},
-				"gemini-3.8-flash-low",
+				"gemini-4-carbon-low",
 			);
 			expect(v.request.systemInstruction.parts).toEqual([
 				{
@@ -494,7 +486,7 @@ describe("server-rejected text", () => {
 			normalizeContext({ systemPrompt: "You run inside pi, a coding agent harness.", messages: ctx.messages }),
 			"project",
 			{},
-			"gemini-3.8-flash-low",
+			"gemini-4-carbon-low",
 		);
 		expect(findServerRejectedText(custom.request)).toBe("inside pi, a coding agent harness");
 	});
@@ -507,14 +499,14 @@ describe("server-rejected text", () => {
 				"After.",
 			messages: [{ role: "user", content: "test", timestamp: 1 }],
 		});
-		const request = await buildRequest(model, ctx, "project", {}, "gemini-3.8-flash-low");
+		const request = await buildRequest(model, ctx, "project", {}, "gemini-4-carbon-low");
 		expect(request.request.systemInstruction.parts).toEqual([
 			{ text: "Before.\ncodemode (docs/codemode.md)\nAfter." },
 		]);
 	});
 
 	it("pins the system instruction sent when the caller has none", async () => {
-		const request = await buildRequest(model, bare, "project", {}, "gemini-3.8-flash-low");
+		const request = await buildRequest(model, bare, "project", {}, "gemini-4-carbon-low");
 		expect(request.request.systemInstruction).toEqual({
 			role: "user",
 			parts: [
@@ -539,7 +531,7 @@ describe("server-rejected text", () => {
 			normalizeContext({ ...extra, messages: [{ role: "user", content: user, timestamp: 1 }] }),
 			"project",
 			{},
-			"gemini-3.8-flash-low",
+			"gemini-4-carbon-low",
 		);
 		expect(findServerRejectedText(request.request)?.toLowerCase().replace(/\s+/g, " ")).toBe(
 			REJECTED.toLowerCase().slice(0, -1),
@@ -589,14 +581,20 @@ describe("Claude thinking config", () => {
 	});
 });
 
-describe("Gemini 4 Argon thinking config", () => {
-	it("omits thinkingConfig for off and undefined instead of sending a zero budget", () => {
-		expect(getThinkingConfig({ ...model, id: "gemini-4-argon-low" }, "off")).toBeUndefined();
-		expect(getThinkingConfig({ ...model, id: "gemini-4-argon-low" }, undefined)).toBeUndefined();
+describe("Gemini 4 Carbon thinking config", () => {
+	it("sends includeThoughts:false with thinkingLevel LOW at off and undefined", () => {
+		expect(getThinkingConfig({ ...model, id: "gemini-4-carbon-low" }, "off")).toEqual({
+			includeThoughts: false,
+			thinkingLevel: "LOW",
+		});
+		expect(getThinkingConfig({ ...model, id: "gemini-4-carbon-low" }, undefined)).toEqual({
+			includeThoughts: false,
+			thinkingLevel: "LOW",
+		});
 	});
 
 	it.each(["low", "medium", "high"])("uses a thinking level for %s", (effort) => {
-		expect(getThinkingConfig({ ...model, id: `gemini-4-argon-${effort}` }, effort)).toEqual({
+		expect(getThinkingConfig({ ...model, id: `gemini-4-carbon-${effort}` }, effort)).toEqual({
 			includeThoughts: true,
 			thinkingLevel: effort.toUpperCase(),
 		});
@@ -606,17 +604,17 @@ describe("Gemini 4 Argon thinking config", () => {
 describe("request-time guards", () => {
 	it("omits thinkingConfig entirely for a model the catalog marks non-thinking", async () => {
 		const plain = { ...model, reasoning: false };
-		const request = await buildRequest(plain, context, "test-project", { reasoning: "low" }, "gemini-3.8-flash-low");
+		const request = await buildRequest(plain, context, "test-project", { reasoning: "low" }, "gemini-4-carbon-low");
 		expect(request.request.generationConfig?.thinkingConfig).toBeUndefined();
-		const thinking = await buildRequest(model, context, "test-project", { reasoning: "low" }, "gemini-3.8-flash-low");
+		const thinking = await buildRequest(model, context, "test-project", { reasoning: "low" }, "gemini-4-carbon-low");
 		expect(thinking.request.generationConfig?.thinkingConfig).toBeDefined();
 	});
 
 	it("clamps a caller-supplied maxTokens to the model's advertised output limit", async () => {
 		const small = { ...model, maxTokens: 1000 };
-		const request = await buildRequest(small, context, "test-project", { maxTokens: 50_000 }, "gemini-3.8-flash-low");
+		const request = await buildRequest(small, context, "test-project", { maxTokens: 50_000 }, "gemini-4-carbon-low");
 		expect(request.request.generationConfig?.maxOutputTokens).toBe(1000);
-		const unchanged = await buildRequest(small, context, "test-project", { maxTokens: 500 }, "gemini-3.8-flash-low");
+		const unchanged = await buildRequest(small, context, "test-project", { maxTokens: 500 }, "gemini-4-carbon-low");
 		expect(unchanged.request.generationConfig?.maxOutputTokens).toBe(500);
 	});
 });
@@ -662,54 +660,32 @@ describe("Gemini 3 Flash thinking config", () => {
 	});
 });
 
-it.each([
-	"gemini-3.8-flash",
-	"gemini-4-argon",
-	"gemini-4-carbon",
-	"gemini-4-hydrogen",
-	"gemini-4-neon",
-	"gemini-3.1-pro",
-])("pins discrete thinking wire config for %s", async (id) => {
-	const current = antigravityProvider()
-		.getModels()
-		.find((m) => m.id === id) ?? {
-		...model,
-		id,
-		thinkingLevelMap: {
-			off: null,
-			minimal: null,
-			low: "low",
-			medium: null,
-			high: "high",
-			xhigh: null,
-			max: null,
-		},
-	};
-	const efforts =
-		id === "gemini-4-hydrogen" || id === "gemini-4-neon"
-			? (["low", "medium", "high", "xhigh"] as const)
-			: (["low", "medium", "high"] as const);
-	for (const effort of efforts) {
-		const request = await buildRequest(current, context, "project", { reasoning: effort }, id);
-		const expectedLevel = id === "gemini-3.1-pro" && effort === "medium" ? "HIGH" : effort.toUpperCase();
-		expect(request.request.generationConfig?.thinkingConfig).toEqual({
-			includeThoughts: true,
-			thinkingLevel: expectedLevel,
-		});
-		if (id === "gemini-4-carbon" || id === "gemini-4-hydrogen" || id === "gemini-4-neon") {
+it.each(["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"])(
+	"pins discrete thinking wire config for %s",
+	async (id) => {
+		const current = antigravityProvider()
+			.getModels()
+			.find((m) => m.id === id)!;
+		const efforts =
+			id === "gemini-4-hydrogen" || id === "gemini-4-neon"
+				? (["low", "medium", "high", "xhigh"] as const)
+				: (["low", "medium", "high"] as const);
+		for (const effort of efforts) {
+			const request = await buildRequest(current, context, "project", { reasoning: effort }, id);
+			expect(request.request.generationConfig?.thinkingConfig).toEqual({
+				includeThoughts: true,
+				thinkingLevel: effort.toUpperCase(),
+			});
 			expect(request.request.generationConfig?.maxOutputTokens).toBe(262144);
 		}
-	}
-	const off = await buildRequest(current, context, "project", {}, id);
-	expect(JSON.stringify(off.request.generationConfig)).not.toContain('"thinkingBudget":0');
-	if (id === "gemini-4-argon") expect(off.request.generationConfig?.thinkingConfig).toBeUndefined();
-	if (id === "gemini-4-carbon" || id === "gemini-4-hydrogen" || id === "gemini-4-neon") {
+		const off = await buildRequest(current, context, "project", {}, id);
+		expect(JSON.stringify(off.request.generationConfig)).not.toContain('"thinkingBudget":0');
 		expect(off.request.generationConfig?.thinkingConfig).toEqual({
 			includeThoughts: false,
 			thinkingLevel: "LOW",
 		});
-	}
-});
+	},
+);
 
 describe("antigravity convertMessages — unsigned tool calls on the bridge", () => {
 	const zeroUsage = {
@@ -766,27 +742,23 @@ describe("antigravity convertMessages — unsigned tool calls on the bridge", ()
 			.flatMap((c) => c.parts)
 			.filter((p): p is Extract<typeof p, { functionCall: unknown }> => "functionCall" in p);
 
-	it.each([
-		"gemini-3.8-flash",
-		"gemini-4-argon",
-		"gemini-4-carbon",
-		"gemini-4-hydrogen",
-		"gemini-4-neon",
-		"gemini-pro-agent",
-	])("adds the validator bypass only to the first call of an unsigned step for %s", (id) => {
-		const target = { ...model, id };
-		const calls = functionCalls(convertMessages(target, history(target, "claude-sonnet-5-5"), id));
-		expect(calls.map((p) => p.functionCall.id)).toEqual(["call_1", "call_2"]);
-		expect(calls.map((p) => p.thoughtSignature)).toEqual([SKIP_THOUGHT_SIGNATURE_VALIDATOR, undefined]);
-		expect(JSON.stringify(convertMessages(target, history(target, "claude-sonnet-5-5"), id))).not.toContain(
-			"Historical context",
-		);
-	});
+	it.each(["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"])(
+		"replays completely unsigned foreign tool steps on %s as plain-text observations without skip_thought_signature_validator",
+		(id) => {
+			const target = { ...model, id };
+			const contents = convertMessages(target, history(target, "claude-sonnet-5-5"), id);
+			expect(functionCalls(contents)).toHaveLength(0);
+			const wire = JSON.stringify(contents);
+			expect(wire).toContain("[Called tool `bash`");
+			expect(wire).toContain("[Observation from `bash`");
+			expect(wire).not.toContain("skip_thought_signature_validator");
+		},
+	);
 
 	it("keeps a valid Gemini signature across same-provider Gemini switches and leaves parallel siblings bare", () => {
 		const validSig = "AAAAAAAAAAAAAAAAAAAAAA==";
 		const sameModelCalls = functionCalls(
-			convertMessages(model, history(model, model.id, validSig), "gemini-3.8-flash-low"),
+			convertMessages(model, history(model, model.id, validSig), "gemini-4-carbon-low"),
 		);
 		expect(sameModelCalls.map((p) => p.thoughtSignature)).toEqual([validSig, undefined]);
 
@@ -797,32 +769,28 @@ describe("antigravity convertMessages — unsigned tool calls on the bridge", ()
 		expect(crossGeminiCalls.map((p) => p.thoughtSignature)).toEqual([validSig, undefined]);
 	});
 
-	it("treats a same-model call whose signature was lost like a foreign one on the first call only", () => {
-		const calls = functionCalls(
-			convertMessages(model, history(model, model.id, "not base64!"), "gemini-3.8-flash-low"),
-		);
-		expect(calls.map((p) => p.thoughtSignature)).toEqual([SKIP_THOUGHT_SIGNATURE_VALIDATOR, undefined]);
+	it("replays a same-model call whose signature was lost as plain-text observations", () => {
+		const contents = convertMessages(model, history(model, model.id, "not base64!"), "gemini-4-carbon-low");
+		expect(functionCalls(contents)).toHaveLength(0);
+		expect(JSON.stringify(contents)).toContain("[Called tool `bash`");
 	});
 
-	it.each(["claude-sonnet-5-5", "gpt-oss-120b"])("never adds a signature for the %s runtime", (id) => {
-		const target = { ...model, id };
-		const calls = functionCalls(convertMessages(target, history(target, "gemini-3.8-flash"), `${id}-high`));
+	it("keeps unsigned Claude tool calls structured without thought signatures", () => {
+		const target = { ...model, id: "claude-sonnet-5-5" };
+		const calls = functionCalls(
+			convertMessages(target, history(target, "gemini-4-carbon"), "claude-sonnet-5-5-high"),
+		);
 		expect(calls).toHaveLength(2);
 		expect(calls.every((p) => p.thoughtSignature === undefined)).toBe(true);
 		expect(calls.map((p) => p.functionCall.id)).toEqual(["call_1", "call_2"]);
 	});
 
 	it.each([
-		[true, "gemini-3-flash"],
-		[true, "gemini-3.8-flash-low"],
-		[true, "gemini-4-argon-high"],
 		[true, "gemini-4-carbon-high"],
 		[true, "gemini-4-hydrogen-xhigh"],
 		[true, "gemini-4-neon-xhigh"],
-		[true, "gemini-pro-agent"],
 		[false, "gemini-2.5-flash"],
 		[false, "claude-opus-5-5-high"],
-		[false, "gpt-oss-120b-medium"],
 	] as const)("requiresThoughtSignature returns %s for %s", (expected, id) => {
 		expect(requiresThoughtSignature(id)).toBe(expected);
 	});
@@ -919,9 +887,9 @@ describe("bad endings the Gemini CLI retries", () => {
 });
 
 describe("silent Gemini endings", () => {
-	const argon = antigravityProvider()
+	const carbon = antigravityProvider()
 		.getModels()
-		.find((m) => m.id === "gemini-4-argon")!;
+		.find((m) => m.id === "gemini-4-carbon")!;
 	const nudge =
 		"[System: You previously returned an empty response with no text or thoughts. Please ensure you provide your final answer or call a tool now.]";
 	// Wire shape captured live 2026-11-06 from gemini-4-argon-high on a 602k-token replay (signature
@@ -930,7 +898,7 @@ describe("silent Gemini endings", () => {
 	// the nudge below was appended to the last user turn.
 	const silent = () =>
 		new Response(
-			'data: {"response": {"candidates": [{"content": {"role": "model","parts": [{"thoughtSignature": "c2lsZW50","text": ""}]}}],"usageMetadata": {"promptTokenCount": 602624,"totalTokenCount": 602624,"cachedContentTokenCount": 600575},"modelVersion": "gemini-4-argon-w","responseId": "KEDtasvqN-yuwbUPksqS2Qk"},"traceId": "f758f2752732c8ec","metadata": {}}\r\n\r\n',
+			'data: {"response": {"candidates": [{"content": {"role": "model","parts": [{"thoughtSignature": "c2lsZW50","text": ""}]}}],"usageMetadata": {"promptTokenCount": 602624,"totalTokenCount": 602624,"cachedContentTokenCount": 600575},"modelVersion": "gemini-4-carbon-w","responseId": "KEDtasvqN-yuwbUPksqS2Qk"},"traceId": "f758f2752732c8ec","metadata": {}}\r\n\r\n',
 			{ headers: { "content-type": "text/event-stream" } },
 		);
 	// Frames without a finish reason, ended by a clean end of body.
@@ -959,7 +927,7 @@ describe("silent Gemini endings", () => {
 	const call = async (ctx: ReturnType<typeof freshContext>, replies: Array<() => Response>) => {
 		const bodies: string[] = [];
 		const events: string[] = [];
-		const s = streamSimple(argon, ctx, {
+		const s = streamSimple(carbon, ctx, {
 			apiKey,
 			reasoning: "high",
 			fetch: async (_url, init) => {
@@ -1195,23 +1163,23 @@ describe("antigravity convertMessages — shared normalisation", () => {
 					{ role: "user", content: "Never mind, list the files instead.", timestamp: 3 },
 				],
 			}),
-			"gemini-3.8-flash-low",
+			"gemini-4-carbon-low",
 		);
-		expect(contents.at(-1)).toEqual({
-			role: "user",
-			parts: [
-				{ functionResponse: { name: "codemode", response: { error: "No result provided" }, id: "call_1" } },
-				{ text: wrappedUserText("Never mind, list the files instead.") },
-			],
-		});
+		const lastParts = contents.at(-1)?.parts ?? [];
+		expect(lastParts.some((p) => "text" in p && p.text.includes("Never mind, list the files instead."))).toBe(true);
+		const obsPart = contents
+			.flatMap((c) => c.parts)
+			.find((p) => "text" in p && p.text.includes("[Observation from `codemode`")) as { text: string } | undefined;
+		expect(obsPart?.text).toContain("Tool error: No result provided");
 	});
 
-	it("closes a trailing unanswered call instead of throwing", () => {
+	it("closes a trailing unanswered non-native call as a plain-text observation instead of throwing", () => {
 		const history = normalizeContext({
 			messages: [{ role: "user", content: "Run it", timestamp: 1 }, codemodeTurn(model)],
 		});
-		const contents = convertMessages(model, history, "gemini-3.8-flash-low");
-		expect(JSON.stringify(contents.at(-1))).toContain('"functionResponse"');
+		const contents = convertMessages(model, history, "gemini-4-carbon-low");
+		expect(JSON.stringify(contents)).toContain("[Observation from `codemode`");
+		expect(JSON.stringify(contents)).toContain("Tool error: No result provided");
 	});
 
 	it("sends a placeholder output with the nested image for an image-only codemode result", () => {
@@ -1231,21 +1199,13 @@ describe("antigravity convertMessages — shared normalisation", () => {
 					},
 				],
 			}),
-			"gemini-3.8-flash-low",
+			"gemini-4-carbon-low",
 		);
-		expect(contents.at(-1)).toEqual({
-			role: "user",
-			parts: [
-				{
-					functionResponse: {
-						name: "codemode",
-						response: { output: "(see attached image)" },
-						id: "call_1",
-						parts: [{ inlineData: { mimeType: "image/png", data: png.data } }],
-					},
-				},
-			],
-		});
+		const obsPart = contents
+			.flatMap((c) => c.parts)
+			.find((p) => "text" in p && p.text.includes("[Observation from `codemode`")) as { text: string } | undefined;
+		expect(obsPart?.text).toContain("(see attached image)");
+		expect(contents.at(-1)?.parts.some((p) => "inlineData" in p)).toBe(true);
 	});
 
 	// https://github.com/earendil-works/pi/issues/8720
@@ -1289,12 +1249,13 @@ describe("antigravity convertMessages — shared normalisation", () => {
 					},
 				],
 			}),
-			"gemini-3.8-flash-low",
+			"gemini-4-carbon-low",
 		);
-		const responses = contents
-			.at(-1)
-			?.parts.flatMap((part) => ("functionResponse" in part ? [part.functionResponse.response] : []));
-		expect(responses).toEqual([{ output: "" }, { output: "(see attached image)" }, { error: "Tool failed" }]);
+		const allParts = contents.flatMap((c) => c.parts);
+		const texts = allParts.filter((p): p is { text: string } => "text" in p).map((p) => p.text);
+		expect(texts.some((t) => t.includes("[Observation from `bash`:\n(ok)]"))).toBe(true);
+		expect(texts.some((t) => t.includes("[Observation from `bash`:\n(see attached image)]"))).toBe(true);
+		expect(texts.some((t) => t.includes("[Observation from `bash`:\nTool error: Tool failed]"))).toBe(true);
 	});
 
 	// https://github.com/earendil-works/pi/issues/7362
@@ -1322,7 +1283,7 @@ describe("antigravity convertMessages — shared normalisation", () => {
 					{ role: "user", content: "Next", timestamp: 3 },
 				],
 			}),
-			"gemini-3.8-flash-low",
+			"gemini-4-carbon-low",
 		);
 		expect(contents[1]).toEqual({
 			role: "model",
@@ -1330,20 +1291,16 @@ describe("antigravity convertMessages — shared normalisation", () => {
 		});
 	});
 
-	it("replaces images with a placeholder for text-only GPT-OSS", () => {
-		const gptOss = antigravityProvider()
-			.getModels()
-			.find((m) => m.id === "gpt-oss-120b")!;
-		expect(gptOss.input).toEqual(["text"]);
+	it("replaces images with a placeholder for text-only models", () => {
+		const textOnly = { ...model, input: ["text"] as ("text" | "image")[] };
 		const contents = convertMessages(
-			gptOss,
+			textOnly,
 			normalizeContext({
 				messages: [{ role: "user", content: [{ type: "text", text: "Look" }, png], timestamp: 1 }],
 			}),
-			"gpt-oss-120b-medium",
+			"gemini-4-carbon-low",
 		);
 		expect(JSON.stringify(contents)).not.toContain("inlineData");
-		// The user text and the image placeholder are one wrapped user turn on the wire.
 		expect(contents[0]!.parts.length).toBe(1);
 		expect((contents[0]!.parts[0] as { text: string }).text).toContain("(image omitted");
 	});

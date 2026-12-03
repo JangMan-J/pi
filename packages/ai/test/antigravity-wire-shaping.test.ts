@@ -10,7 +10,7 @@ import { normalizeContext } from "../src/utils/transcript.ts";
 
 const model = antigravityProvider()
 	.getModels()
-	.find((model) => model.id === "gemini-3.8-flash")!;
+	.find((model) => model.id === "gemini-4-carbon")!;
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const NEGATIVE_INT64 = /^-\d{1,19}$/;
@@ -44,7 +44,7 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			normalizeContext({ systemPrompt: preamble, messages: [{ role: "user", content: "hi", timestamp: 1 }] }),
 			"project",
 			{},
-			"gemini-3.8-flash-medium",
+			"gemini-4-carbon-medium",
 		);
 		const text = request.request.systemInstruction.parts[0].text;
 		expect(
@@ -63,7 +63,7 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 		const contents = convertMessages(
 			model,
 			normalizeContext({ messages: [{ role: "user", content: "Reply with the single word: ok", timestamp: 1 }] }),
-			"gemini-3.8-flash-medium",
+			"gemini-4-carbon-medium",
 		);
 		expect(contents).toHaveLength(1);
 		const text = (contents[0].parts[0] as GeminiTextPart).text;
@@ -73,7 +73,7 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			),
 		).toBe(true);
 		expect(text).toMatch(
-			/\.\n<\/ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 3.8 Flash \(Medium\)\. /,
+			/\.\n<\/ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting `Model Selection` from None to Gemini 4 Carbon \(Medium\)\. /,
 		);
 		expect(text.endsWith("</USER_SETTINGS_CHANGE>")).toBe(true);
 	});
@@ -84,11 +84,11 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			normalizeContext({
 				messages: [
 					{ role: "user", content: "hi", timestamp: 1 },
-					assistant("gemini-3.8-flash"),
+					assistant("gemini-4-carbon"),
 					{ role: "user", content: "again", timestamp: 3 },
 				],
 			}),
-			"gemini-3.8-flash-medium",
+			"gemini-4-carbon-medium",
 		);
 		expect((sameModel[2].parts[0] as { text: string }).text).not.toContain("<USER_SETTINGS_CHANGE>");
 
@@ -97,21 +97,21 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			normalizeContext({
 				messages: [
 					{ role: "user", content: "hi", timestamp: 1 },
-					assistant("gemini-4-carbon"),
+					assistant("gemini-4-hydrogen"),
 					{ role: "user", content: "again", timestamp: 3 },
 				],
 			}),
-			"gemini-3.8-flash-medium",
+			"gemini-4-carbon-medium",
 		);
 		expect((switched[2].parts[0] as { text: string }).text).toContain(
-			"from Gemini 4 Carbon to Gemini 3.8 Flash (Medium)",
+			"from Gemini 4 Hydrogen to Gemini 4 Carbon (Medium)",
 		);
 	});
 
-	it.each(["gemini-3.8-flash", "gemini-4-carbon"])("preserves cached turns after %s", (previousModel) => {
+	it.each(["gemini-4-hydrogen", "gemini-4-carbon"])("preserves cached turns after %s", (previousModel) => {
 		vi.useFakeTimers();
 		try {
-			const runtime = "gemini-3.8-flash-medium";
+			const runtime = "gemini-4-carbon-medium";
 			const user0 = { role: "user" as const, content: "first", timestamp: 1000 };
 			const user1 = { role: "user" as const, content: "second", timestamp: 3000 };
 			const user2 = { role: "user" as const, content: "third", timestamp: 5000 };
@@ -134,7 +134,7 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			expect((second[0].parts[0] as GeminiTextPart).text).toContain("from None to");
 			const secondText = (second[2].parts[0] as GeminiTextPart).text;
 			if (previousModel === model.id) expect(secondText).not.toContain("<USER_SETTINGS_CHANGE>");
-			else expect(secondText).toContain("from Gemini 4 Carbon to Gemini 3.8 Flash (Medium)");
+			else expect(secondText).toContain("from Gemini 4 Hydrogen to Gemini 4 Carbon (Medium)");
 			vi.setSystemTime(30000);
 			const third = convertMessages(
 				model,
@@ -160,7 +160,7 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 		expect((turn0Wire[0].parts[0] as GeminiTextPart).text).toContain("from None to Gemini 4 Carbon (High)");
 
 		const reply0: AssistantMessage = {
-			...assistant("gemini-4-carbon"),
+			...assistant("gemini-4-hydrogen"),
 			responseModel: "gemini-4-carbon-high",
 		};
 
@@ -179,21 +179,21 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 		const familySwitched = convertMessages(
 			model,
 			normalizeContext({ messages: [user0, reply0, user1] }),
-			"gemini-3.8-flash-medium",
+			"gemini-4-carbon-medium",
 		);
 		expect(familySwitched.slice(0, turn0Wire.length)).toStrictEqual(turn0Wire);
 		expect((familySwitched[2].parts[0] as GeminiTextPart).text).toContain(
-			"from Gemini 4 Carbon (High) to Gemini 3.8 Flash (Medium)",
+			"from Gemini 4 Carbon (High) to Gemini 4 Carbon (Medium)",
 		);
 
 		const reply1: AssistantMessage = {
 			...assistant(model.id),
-			responseModel: "gemini-3.8-flash-medium",
+			responseModel: "gemini-4-carbon-medium",
 		};
 		const steady = convertMessages(
 			model,
 			normalizeContext({ messages: [user0, reply0, user1, reply1, user2] }),
-			"gemini-3.8-flash-medium",
+			"gemini-4-carbon-medium",
 		);
 		expect(steady.slice(0, familySwitched.length)).toStrictEqual(familySwitched);
 		expect((steady[4].parts[0] as GeminiTextPart).text).not.toContain("<USER_SETTINGS_CHANGE>");
@@ -210,14 +210,14 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			const first = convertMessages(
 				model,
 				normalizeContext({ messages: [timelessUser, reply, nextUser] }),
-				"gemini-3.8-flash-medium",
+				"gemini-4-carbon-medium",
 			);
 
 			vi.setSystemTime(999_000);
 			const second = convertMessages(
 				model,
 				normalizeContext({ messages: [timelessUser, reply, nextUser] }),
-				"gemini-3.8-flash-medium",
+				"gemini-4-carbon-medium",
 			);
 
 			expect(second).toStrictEqual(first);
@@ -226,14 +226,14 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 		}
 	});
 
-	it("wraps every user turn and keeps tool-result turns bare", () => {
+	it("wraps every user turn and replays unsigned tool results as plain-text observations", () => {
 		const contents = convertMessages(
 			model,
 			normalizeContext({
 				messages: [
 					{ role: "user", content: "first", timestamp: 1 },
 					{
-						...assistant("gemini-3.8-flash"),
+						...assistant("gemini-4-carbon"),
 						content: [{ type: "toolCall", id: "call/1", name: "read", arguments: { path: "a" } }],
 						stopReason: "toolUse",
 					},
@@ -247,13 +247,14 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 					},
 				],
 			}),
-			"gemini-3.8-flash-medium",
+			"gemini-4-carbon-medium",
 		);
 		expect((contents[0].parts[0] as { text: string }).text.startsWith("<USER_REQUEST>\nfirst\n</USER_REQUEST>")).toBe(
 			true,
 		);
-		const toolTurn = contents[2].parts[0] as { functionResponse: unknown };
-		expect("functionResponse" in toolTurn).toBe(true);
+		const obsPart = contents[2].parts[0] as { text: string };
+		expect(obsPart.text).toContain("[Observation from `read`");
+		expect(obsPart.text).toContain("contents");
 	});
 
 	it("formats user turns with an injectable local time", () => {
@@ -282,7 +283,7 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			normalizeContext({ messages: [{ role: "user", content: "hi", timestamp: 1 }] }),
 			"session-a",
 		);
-		const envelope = await antigravityRequestEnvelope("gemini-3.8-flash-medium", {
+		const envelope = await antigravityRequestEnvelope("gemini-4-carbon-medium", {
 			isClaude: false,
 			isNonGemini: false,
 			step: 1,
@@ -290,7 +291,7 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			requestIndex: 0,
 			conversationId,
 			trajectoryId,
-			modelEnum: "MODEL_PLACEHOLDER_M319",
+			modelEnum: "MODEL_PLACEHOLDER_M437",
 		});
 		expect(Object.keys(envelope.labels)).toEqual([
 			"cascade_id",
@@ -316,7 +317,7 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			normalizeContext({ messages: [{ role: "user", content: "hi", timestamp: 1 }] }),
 			"project",
 			{ sessionId: "01a1efb7-a0cd-74a7-9a8a-4c661647b1c3" },
-			"gemini-3.8-flash-medium",
+			"gemini-4-carbon-medium",
 		);
 		expect(request.request.sessionId).toMatch(NEGATIVE_INT64);
 		expect(request.request.labels!.cascade_id).toBe(request.requestId.split("/")[1]);
@@ -336,21 +337,21 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			normalizeContext({ messages }),
 			"project",
 			{ apiKey, sessionId: "01a1efb7-a0cd-74a7-9a8a-4c661647b1c3" },
-			"gemini-3.8-flash-medium",
+			"gemini-4-carbon-medium",
 		);
 		const second = await buildRequest(
 			model,
 			normalizeContext({ messages }),
 			"project",
 			{ apiKey, sessionId: "11b2f3c8-b1de-74a7-9a8a-4c661647b1c3" },
-			"gemini-3.8-flash-medium",
+			"gemini-4-carbon-medium",
 		);
 		expect(first.request.sessionId).toBe("-3750763034362895579");
 		expect(second.request.sessionId).toBe("-3750763034362895579");
 	});
 
 	it("maps runtime ids to the client's display names", () => {
-		expect(antigravityDisplayModelName("gemini-3.8-flash-medium")).toBe("Gemini 3.8 Flash (Medium)");
+		expect(antigravityDisplayModelName("gemini-4-carbon-medium")).toBe("Gemini 4 Carbon (Medium)");
 		expect(antigravityDisplayModelName("gemini-3.5-flash-extra-low")).toBe("Gemini 3.5 Flash (Low)");
 		expect(antigravityDisplayModelName("gemini-3.1-pro-low")).toBe("Gemini 3.1 Pro (Low)");
 		expect(antigravityDisplayModelName("gemini-4-carbon-high")).toBe("Gemini 4 Carbon (High)");
