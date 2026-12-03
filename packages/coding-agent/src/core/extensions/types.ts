@@ -1995,9 +1995,6 @@ export interface ExtensionAPI {
 	/** Persist updated router state on the current session branch for a virtual model. */
 	setVirtualModelState<TState = unknown>(provider: string, id: string, state: TState): void;
 
-	/** Record sidecar or background helper model usage in the session without adding a conversation message. */
-	appendUsage(kind: string, provider: string, model: string, usage: Usage, note?: string): UsageEntry;
-
 	/** Shared event bus for extension communication. */
 	events: EventBus;
 }
@@ -2239,7 +2236,6 @@ export interface ExtensionRuntimeState {
 	registerVirtualModel: (definition: VirtualModelDefinition, extensionPath?: string) => void;
 	unregisterVirtualModel: (provider: string, id: string) => void;
 	setVirtualModelState: (provider: string, id: string, state: unknown) => void;
-	appendUsage: (kind: string, provider: string, model: string, usage: Usage, note?: string) => UsageEntry;
 }
 
 /**

@@ -939,7 +939,13 @@ describe("Virtual model substrate", () => {
 						});
 						pi.on("turn_end", (_event, ctx) => {
 							hookWarmTokens = ctx.getRouteCacheSnapshot?.().get("faux", "primary")?.warmTokens;
-							pi.appendUsage("baton", "faux", "primary", makeUsage(800, 120, 4_000, 0), "background baton");
+							pi.appendUsage({
+								kind: "baton",
+								provider: "faux",
+								model: "primary",
+								usage: makeUsage(800, 120, 4_000, 0),
+								note: "background baton",
+							});
 						});
 					},
 				],
