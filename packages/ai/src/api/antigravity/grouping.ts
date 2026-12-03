@@ -50,10 +50,7 @@ const DISPLAY_LEVELS: Array<{ pattern: RegExp; level: ThinkingLevel }> = [
 ];
 
 /** Known backend aliases whose runtime IDs do not share a thinking suffix with the public family. */
-const RUNTIME_ALIASES: Record<string, { publicId: string; level: ThinkingLevel }> = {
-	"gemini-3-flash-agent": { publicId: "gemini-3.5-flash", level: ThinkingEffort.High },
-	"gemini-pro-agent": { publicId: "gemini-3.1-pro", level: ThinkingEffort.High },
-};
+const RUNTIME_ALIASES: Record<string, { publicId: string; level: ThinkingLevel }> = {};
 
 const PI_LEVELS = [
 	ThinkingEffort.Off,
@@ -68,26 +65,49 @@ const PI_LEVELS = [
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 /**
- * Server-side slots the official client never offers as user-selectable models (displayName: None,
- * absent from agentModelSorts): `*-sonar` experiment/policy backends (e.g. gemini-4-hydrogen-sonar,
- * M578, the PolicyGuardian monitors model) and `*-tiered-<effort>` server-tier routing slots
- * (e.g. gemini-4-hydrogen-tiered-high, M530) and `*-worker-agy` orchestrator workers (e.g.
- * gemini-flash-worker-agy, M669). Only the plain `-tiered` family id (e.g.
- * gemini-3.8-flash-tiered) is user-facing. None of the hidden slots appear in `agy models`;
- * chatting through them is impossible for the official client, so exposing them fingerprints third-party traffic (TOS_VIOLATION ban
- * waves, 2026-11).
+ * FORK-INVARIANT(antigravity-denylist): Denylist of Antigravity non-consumer/internal/monitoring
+ * slots (`-sonar`, `-tiered`, `worker-agy`, `severe_internal`, `*_preview`, `tab_*`, `chat_*`,
+ * `sir_*`) and deactivated/retired families (`gemini-1.*`, `gemini-2.*`, `gemini-3*`,
+ * `gemini-4-argon*`, `gemini-pro-orchestrator*`, `gemini-pro-agent`, `claude-3*`, `claude-*-4*`,
+ * `gpt-oss-*`). Unlisted future consumer models pass through without a code change.
  */
-const HIDDEN_RUNTIME_SUFFIX =
-	/-(?:sonar|worker-agy|tiered-(?:extra-low|extra-high|xhigh|thinking|minimal|medium|high|low))$/;
+export function isBlockedAntigravityModelId(id: string): boolean {
+	const lower = id.trim().toLowerCase();
+	if (!lower) return true;
+	if (
+		lower.includes("-sonar") ||
+		lower.includes("-tiered") ||
+		lower.includes("worker-agy") ||
+		lower.includes("severe_internal") ||
+		lower.endsWith("_preview") ||
+		lower.startsWith("tab_") ||
+		lower.startsWith("chat_") ||
+		lower.startsWith("sir_")
+	) {
+		return true;
+	}
+	if (lower.includes("-image")) return false;
+	return (
+		lower.startsWith("gemini-1.") ||
+		lower.startsWith("gemini-2.") ||
+		lower.startsWith("gemini-3") ||
+		lower.startsWith("gemini-4-argon") ||
+		lower.startsWith("gemini-pro-orchestrator") ||
+		lower === "gemini-pro-agent" ||
+		lower.startsWith("claude-3") ||
+		lower.startsWith("claude-opus-4") ||
+		lower.startsWith("claude-sonnet-4") ||
+		lower.startsWith("claude-haiku-4") ||
+		lower.startsWith("gpt-oss-")
+	);
+}
 
 export function isSelectableRuntimeModelId(id: string): boolean {
 	if (!/^(gemini-|claude-|gpt-oss-|gemma-)/i.test(id) || /\s/.test(id) || /^MODEL_/i.test(id)) {
 		return false;
 	}
-	if (/^(chat_|tab_)/i.test(id)) return false;
-	if (HIDDEN_RUNTIME_SUFFIX.test(id)) return false;
 	if (/image/i.test(id)) return false;
-	return true;
+	return !isBlockedAntigravityModelId(id);
 }
 
 export function buildAntigravityCatalog(
@@ -353,10 +373,10 @@ function familyTemplate(publicId: string, fallbackModels: ProviderModelConfig[])
 			fallbackModels.find((model) => /^gemini-.*-hydrogen/i.test(model.id))
 		);
 	}
-	if (/^gemini-.*-(?:pro|argon|carbon)/i.test(publicId)) {
+	if (/^gemini-.*-(?:pro|carbon)/i.test(publicId)) {
 		return (
 			fallbackModels.find((model) => model.id === publicId) ??
-			fallbackModels.find((model) => /^gemini-.*-(?:pro|argon|carbon)/i.test(model.id))
+			fallbackModels.find((model) => /^gemini-.*-(?:pro|carbon)/i.test(model.id))
 		);
 	}
 	if (publicId.startsWith("claude-opus")) {
@@ -401,12 +421,11 @@ function extractBrand(s: string): string {
 
 function extractGeminiTier(
 	s: string,
-): "flash-lite" | "flash" | "pro" | "ultra" | "argon" | "carbon" | "hydrogen" | "neon" | undefined {
+): "flash-lite" | "flash" | "pro" | "ultra" | "carbon" | "hydrogen" | "neon" | undefined {
 	if (/\bflash[- ]?lite\b/i.test(s)) return "flash-lite";
 	if (/\bflash\b/i.test(s)) return "flash";
 	if (/\bpro\b/i.test(s)) return "pro";
 	if (/\bultra\b/i.test(s)) return "ultra";
-	if (/\bargon\b/i.test(s)) return "argon";
 	if (/\bcarbon\b/i.test(s)) return "carbon";
 	if (/\bhydrogen\b/i.test(s)) return "hydrogen";
 	if (/\bneon\b/i.test(s)) return "neon";
@@ -527,7 +546,7 @@ function modelRank(id: string): [number, number] {
 	if (id.startsWith("claude-opus")) return [1, -claudeVer];
 	if (id.startsWith("claude-sonnet")) return [2, -claudeVer];
 	if (id.startsWith("claude-")) return [3, -claudeVer];
-	if (/^gemini-.*(?:pro|argon|carbon|hydrogen|neon)/i.test(id)) return [4, -version];
+	if (/^gemini-.*(?:pro|carbon|hydrogen|neon)/i.test(id)) return [4, -version];
 	if (id.startsWith("gemini-")) return [5, -version];
 	if (id.startsWith("gpt-oss")) return [6, 0];
 	return [7, 0];
