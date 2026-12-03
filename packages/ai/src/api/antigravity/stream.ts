@@ -81,6 +81,7 @@ import {
 	StopReason,
 	ToolChoice,
 } from "./enums.ts";
+import { isBlockedAntigravityModelId } from "./grouping.ts";
 import {
 	ANTIGRAVITY_ROUTING,
 	antigravityDisplayModelName,
@@ -277,10 +278,39 @@ function asImageParts(content: unknown): GeminiInlineDataPart[] {
 	});
 }
 
+const NATIVE_ANTIGRAVITY_TOOL_NAMES = new Set([
+	"read_file",
+	"run_command",
+	"manage_task",
+	"update_steps",
+	"send_message",
+	"schedule",
+	"invoke_subagent",
+	"define_subagent",
+	"manage_subagents",
+	"write_file",
+	"edit_file",
+	"search_web",
+	"run_workflow",
+	"swarm",
+	"ask_question",
+]);
+
+function isNativeAntigravityToolName(name: string): boolean {
+	return NATIVE_ANTIGRAVITY_TOOL_NAMES.has(name);
+}
+
 function appendTurn(contents: GeminiContent[], role: GeminiRole, parts: GeminiPart[]): void {
 	if (!parts.length) return;
 	const last = contents[contents.length - 1];
-	if (last && last.role === role) {
+	const incomingHasFunctionResponse = parts.some((part) => "functionResponse" in part);
+	const lastHasFunctionResponse = last?.parts.some((part) => "functionResponse" in part) ?? false;
+	// A text part after functionResponse parts in one user turn is rejected by Google (HTTP 400).
+	if (
+		last &&
+		last.role === role &&
+		(role !== GeminiRole.User || incomingHasFunctionResponse === lastHasFunctionResponse)
+	) {
 		last.parts.push(...parts);
 	} else {
 		contents.push({ role, parts });
@@ -294,11 +324,25 @@ export function convertMessages(model: Model<Api>, context: Context, runtimeMode
 	// for text-only models, and the same foreign-signature and error-turn rules applied below.
 	// Probe 2026-10-25: after an aborted codemode call and a new user turn, Claude behind the
 	// bridge returned HTTP 400 ("tool_use ids were found without tool_result blocks") without the
-	// synthetic result and 200 with it; gemini-3.8-flash accepted both.
+	// synthetic result and 200 with it.
 	const messages = transformMessages(context.messages, model);
 	const needsThoughtSignature = requiresThoughtSignature(model.id) || requiresThoughtSignature(runtimeModel);
 	const needsToolCallId =
 		requiresToolCallId(canonicalGeminiId(model.id)) || requiresToolCallId(canonicalGeminiId(runtimeModel));
+
+	// FORK-INVARIANT(antigravity-replay): Antigravity rejects failed structured tool calls on
+	// non-native tools, and Gemini 4 can emit MALFORMED_RESPONSE / empty SSE 200 on history signed
+	// with skip_thought_signature_validator. Collect failed non-native call ids up front so failed
+	// steps and completely unsigned/foreign Gemini 3+ steps replay as plain-text `[Called tool ...]`
+	// + `[Observation from ...]` blocks while preserving `Tool error: ...` vs succeeded output.
+	const failedNonNativeCallIds = new Set<string>();
+	for (const msg of messages) {
+		if (msg.role === "toolResult" && msg.isError && !isNativeAntigravityToolName(msg.toolName)) {
+			if (msg.toolCallId) failedNonNativeCallIds.add(msg.toolCallId);
+		}
+	}
+	const observedPlainCalls = new Map<string, string>();
+
 	// agy wraps every natural-language user turn at send time (snoop capture 2026-11-18; its
 	// checkpoint resends carry the raw text, so the wrapping is derived per request, not stored).
 	// Derive each turn’s selection from its surrounding assistant turns.
@@ -360,7 +404,13 @@ export function convertMessages(model: Model<Api>, context: Context, runtimeMode
 				msg.api === model.api &&
 				canonicalGeminiId(msg.model).startsWith("gemini-") &&
 				canonicalGeminiId(model.id).startsWith("gemini-");
-			let seenToolCallInStep = false;
+			const firstNonFailedCall = msg.content.find(
+				(block): block is ToolCall => block.type === "toolCall" && !failedNonNativeCallIds.has(block.id || ""),
+			);
+			const hasReplayableLeadToolSig =
+				!needsThoughtSignature ||
+				!firstNonFailedCall ||
+				Boolean(resolveThoughtSignature(isSameModel || isSameGeminiProvider, firstNonFailedCall.thoughtSignature));
 
 			for (const block of msg.content) {
 				if (block.type === "text") {
@@ -373,6 +423,12 @@ export function convertMessages(model: Model<Api>, context: Context, runtimeMode
 						...(textSig ? { thoughtSignature: textSig } : {}),
 					});
 				} else if (block.type === "thinking") {
+					if (!isSameModel) {
+						if (String(block.thinking || "").trim()) {
+							parts.push({ text: sanitizeText(block.thinking) });
+						}
+						continue;
+					}
 					const thinkingSig = resolveThoughtSignature(isSameModel, block.thinkingSignature);
 					if (!String(block.thinking || "").trim() && !thinkingSig) {
 						continue;
@@ -383,19 +439,29 @@ export function convertMessages(model: Model<Api>, context: Context, runtimeMode
 						...(thinkingSig ? { thoughtSignature: thinkingSig } : {}),
 					});
 				} else if (block.type === "toolCall") {
-					const isFirstToolCall = !seenToolCallInStep;
-					seenToolCallInStep = true;
+					const callId = block.id || "";
+					if (failedNonNativeCallIds.has(callId) || !hasReplayableLeadToolSig) {
+						const argsStr = (() => {
+							try {
+								return JSON.stringify(block.arguments ?? {});
+							} catch {
+								return "{}";
+							}
+						})();
+						const label = argsStr === "{}" ? `\`${block.name}\`` : `\`${block.name}\` (${argsStr})`;
+						if (callId) observedPlainCalls.set(callId, label);
+						parts.push({ text: sanitizeText(`[Called tool ${label}]`) });
+						continue;
+					}
 					// Gemini 3+ signs and validates only the first functionCall part of each step; parallel
 					// siblings stay bare, and real Gemini signatures remain valid across Gemini models on the
 					// same provider (live probe 2026-11-21, cap_01a1fef8).
-					const signature =
-						resolveThoughtSignature(isSameModel || isSameGeminiProvider, block.thoughtSignature) ??
-						(isFirstToolCall && needsThoughtSignature ? SKIP_THOUGHT_SIGNATURE_VALIDATOR : undefined);
+					const signature = resolveThoughtSignature(isSameModel || isSameGeminiProvider, block.thoughtSignature);
 					parts.push({
 						functionCall: {
 							name: block.name,
 							args: block.arguments ?? {},
-							...(needsToolCallId ? { id: sanitizeToolCallId(block.id || "", block.name) } : {}),
+							...(needsToolCallId ? { id: sanitizeToolCallId(callId, block.name) } : {}),
 						},
 						...(signature ? { thoughtSignature: signature } : {}),
 					});
@@ -416,6 +482,20 @@ export function convertMessages(model: Model<Api>, context: Context, runtimeMode
 					: imageParts.length > 0
 						? "(see attached image)"
 						: "";
+			const observedLabel = msg.toolCallId ? observedPlainCalls.get(msg.toolCallId) : undefined;
+			if (observedLabel !== undefined) {
+				if (msg.toolCallId) observedPlainCalls.delete(msg.toolCallId);
+				const obsBody = msg.isError
+					? responseText
+						? `Tool error: ${responseText}`
+						: "Tool error: Tool failed."
+					: responseText || "(ok)";
+				appendTurn(contents, GeminiRole.User, [
+					{ text: sanitizeText(`[Observation from ${observedLabel}:\n${obsBody}]`) },
+					...imageParts,
+				]);
+				continue;
+			}
 			const nestedImages = supportsMultimodalFunctionResponse(model.id);
 			const part: GeminiFunctionResponsePart = {
 				functionResponse: {
@@ -457,7 +537,9 @@ export function convertMessages(model: Model<Api>, context: Context, runtimeMode
 		const bridge = {
 			text: CONTINUATION_TEXT,
 		};
-		const userTurn = contents.find((turn) => turn.role === GeminiRole.User);
+		const userTurn = contents.find(
+			(turn) => turn.role === GeminiRole.User && !turn.parts.some((part) => "functionResponse" in part),
+		);
 		if (userTurn) userTurn.parts.push(bridge);
 		else contents.unshift({ role: GeminiRole.User, parts: [bridge] });
 	}
@@ -1041,7 +1123,7 @@ export function friendlyAntigravityError(status: number | undefined, text: strin
 	}
 	if (status === 404) {
 		if (/Requested entity was not found/i.test(msg)) {
-			return "This model is not available right now. Next: switch to gemini-4-carbon, gemini-4-hydrogen, gemini-4-argon, gemini-3.8-flash, gemini-3.5-flash, or another working model.";
+			return "This model is not available right now. Next: switch to gemini-4-carbon, gemini-4-hydrogen, gemini-4-neon, claude-sonnet-5-5, or another working model.";
 		}
 		return `Antigravity could not find the requested resource. Next: retry or switch models. Backend said: ${msg}`;
 	}
@@ -1629,6 +1711,15 @@ export function streamAntigravity(
 	void (async () => {
 		const output = createOutput(model);
 		try {
+			const explicitRuntime = opts.runtimeModel || antigravityEnv("RUNTIME_MODEL", opts.env)?.trim();
+			if (
+				isBlockedAntigravityModelId(model.id) ||
+				(explicitRuntime && isBlockedAntigravityModelId(explicitRuntime))
+			) {
+				throw new Error(
+					`Antigravity model '${explicitRuntime || model.id}' is on the retired/internal denylist (-sonar, -tiered, worker-agy, retired 3.x/argon/orchestrator)`,
+				);
+			}
 			const creds = parseApiKey(opts.apiKey);
 			// Skip loadCodeAssist roundtrip when credentials already carry a projectId.
 			const warmedProject = creds.projectId ? null : await loadCodeAssist(creds.token, opts);
@@ -1651,7 +1742,11 @@ export function streamAntigravity(
 			// Dynamic lookup is only needed for unmapped custom models.
 			if (!isKnownModel && !opts.runtimeModel && !antigravityEnv("RUNTIME_MODEL", opts.env)) {
 				const dynamic = await fetchAvailableRuntimeModel(creds.token, projectId, baseRuntimeModel, opts);
-				if (dynamic?.id && /^(gemini-|claude-|gpt-oss-)/i.test(dynamic.id)) {
+				if (
+					dynamic?.id &&
+					!isBlockedAntigravityModelId(dynamic.id) &&
+					/^(gemini-|claude-|gemma-)/i.test(dynamic.id)
+				) {
 					initialRuntimeModel = dynamic.id;
 					if (dynamic.model) discoveredEnums[dynamic.id] = dynamic.model;
 				}
@@ -1751,7 +1846,8 @@ export function streamAntigravity(
 							if (
 								dynamic?.id &&
 								!runtimeCandidates.includes(dynamic.id) &&
-								/^(gemini-|claude-|gpt-oss-)/i.test(dynamic.id)
+								!isBlockedAntigravityModelId(dynamic.id) &&
+								/^(gemini-|claude-|gemma-)/i.test(dynamic.id)
 							) {
 								if (dynamic.model) discoveredEnums[dynamic.id] = dynamic.model;
 								runtimeCandidates.push(dynamic.id);
