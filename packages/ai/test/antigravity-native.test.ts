@@ -538,13 +538,22 @@ describe("server-rejected text", () => {
 		);
 	});
 
-	it("ignores model turns, tool results and the probed comma variant", () => {
+	it("ignores model turns, tool results, historical observations, quoted error messages, and the probed comma variant", () => {
 		const request = {
 			systemInstruction: { role: "user" as const, parts: [{ text: REJECTED.replace("practical,", "practical") }] },
 			contents: [
 				{ role: GeminiRole.User, parts: [{ text: "Hi" }] },
 				{ role: GeminiRole.Model, parts: [{ text: REJECTED }] },
 				{ role: GeminiRole.User, parts: [{ functionResponse: { name: "read", response: { output: REJECTED } } }] },
+				{
+					role: GeminiRole.User,
+					parts: [
+						{
+							text: `[Observation from \`read\`:\nTool error: Antigravity refuses every request whose system prompt or user message contains "${REJECTED}"; the server answers with a quota error that no retry clears.]`,
+						},
+						{ text: `[Called tool \`bash\` ({"command":"echo '${REJECTED}'"})]` },
+					],
+				},
 			],
 		};
 		expect(findServerRejectedText(request)).toBeUndefined();

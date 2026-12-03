@@ -1065,19 +1065,35 @@ export async function buildRequest(
 	};
 }
 
-/** Returns the text in the request's system instruction or user turns that Antigravity always rejects, if any. */
+// FORK-INVARIANT(antigravity-rejected-text-guard): The server rejects the identity sentence only when it
+// appears as an active system instruction or a fresh natural-language user prompt. Historical tool results,
+// plain-text observations (`[Observation from ...]`), and quoted error messages pass through without 429.
+/** Returns the text in the request's system instruction or fresh user prompts that Antigravity always rejects, if any. */
 export function findServerRejectedText(request: GeminiRequestBody): string | undefined {
-	const parts = [
-		...request.systemInstruction.parts,
-		...request.contents.filter((turn) => turn.role === GeminiRole.User).flatMap((turn) => turn.parts),
-	];
-	for (const part of parts) {
-		const match = "text" in part ? part.text.match(SERVER_REJECTED_TEXT) : null;
-		if (match) return match[0];
-	}
 	for (const part of request.systemInstruction.parts) {
+		if (!("text" in part)) continue;
+		const match = part.text.match(SERVER_REJECTED_TEXT);
+		if (match) return match[0];
 		for (const pattern of SYSTEM_REJECTED_TEXT) {
-			const match = "text" in part ? part.text.match(pattern) : null;
+			const sysMatch = part.text.match(pattern);
+			if (sysMatch) return sysMatch[0];
+		}
+	}
+	for (const turn of request.contents) {
+		if (turn.role !== GeminiRole.User) continue;
+		for (const part of turn.parts) {
+			if (!("text" in part)) continue;
+			// Tool results, historical observations, and protocol bridges are not fresh user prompts.
+			if (
+				part.text.startsWith("[Observation from ") ||
+				part.text.startsWith("[Called tool ") ||
+				part.text.startsWith("[History note:") ||
+				part.text === CONTINUATION_TEXT ||
+				part.text === SILENT_ENDING_NUDGE
+			) {
+				continue;
+			}
+			const match = part.text.match(SERVER_REJECTED_TEXT);
 			if (match) return match[0];
 		}
 	}
