@@ -91,8 +91,8 @@ describe("Antigravity native catalog", () => {
 		// retired here because this catalog does not list them.
 		const template = (id: string) => ANTIGRAVITY_MODELS.find((model) => model.id === id)!;
 		expect(pro).toMatchObject({
-			cost: template("gemini-4-argon").cost,
-			contextWindow: template("gemini-4-argon").contextWindow,
+			cost: template("gemini-4-carbon").cost,
+			contextWindow: template("gemini-4-carbon").contextWindow,
 			thinkingLevelMap: { low: "low", high: "high", medium: null },
 		});
 		expect(models.getModel("antigravity", "gemini-9-pro-low")).toBeUndefined();
@@ -248,16 +248,14 @@ describe("Antigravity native catalog", () => {
 			const body = JSON.parse(String(init?.body)) as { project: string };
 			return Response.json({
 				models:
-					body.project === "a"
-						? { "gemini-9-pro-high": {} }
-						: { "gemini-9-pro-tiered": { supportsThinking: false } },
+					body.project === "a" ? { "gemini-9-pro-high": {} } : { "gemini-9-pulsar": { supportsThinking: false } },
 			});
 		});
 		await a.models.refresh({ allowNetwork: true });
 		await b.models.refresh({ allowNetwork: true });
 		expect((await sentModel(a.models, "gemini-9-pro", "high")).model).toBe("gemini-9-pro-high");
-		expect((await sentModel(b.models, "gemini-9-pro")).model).toBe("gemini-9-pro-tiered");
-		expect(b.models.getModel("antigravity", "gemini-9-pro")!.reasoning).toBe(false);
+		expect((await sentModel(b.models, "gemini-9-pulsar")).model).toBe("gemini-9-pulsar");
+		expect(b.models.getModel("antigravity", "gemini-9-pulsar")!.reasoning).toBe(false);
 		expect((antigravityProvider().getModels()[0] as AntigravityModel).antigravityRouting).toBeUndefined();
 	});
 
@@ -298,19 +296,19 @@ describe("Antigravity native catalog", () => {
 	});
 
 	it("resolves display-name aliases to runtime keys, never MODEL enums", async () => {
-		const found = await fetchAvailableRuntimeModel("fake-token", "fake-project", "gemini-3.7-flash-high", {
+		const found = await fetchAvailableRuntimeModel("fake-token", "fake-project", "gemini-9-pro-high", {
 			fetch: async () =>
 				Response.json({
 					models: {
-						MODEL_PLACEHOLDER_BAD: { displayName: "Gemini 3.7 Flash (High)" },
-						"gemini-alias-agent": { displayName: "Gemini 3.7 Flash (High)", model: "MODEL_REAL_ENUM" },
+						MODEL_PLACEHOLDER_BAD: { displayName: "Gemini 9 Pro (High)" },
+						"gemini-9-pro-high": { displayName: "Gemini 9 Pro (High)", model: "MODEL_REAL_ENUM" },
 					},
 				}),
 		});
-		expect(found).toEqual({ id: "gemini-alias-agent", model: "MODEL_REAL_ENUM" });
+		expect(found).toEqual({ id: "gemini-9-pro-high", model: "MODEL_REAL_ENUM" });
 	});
 
-	it("exposes gemini-4-hydrogen, gemini-4-carbon, gemini-4-argon, claude-opus-5-5, and claude-sonnet-5-5 natively and prevents stale models-store entries from downgrading baseline limits", async () => {
+	it("exposes active consumer Gemini 4 and Claude 5.5 families natively and prevents stale models-store entries from downgrading baseline limits", async () => {
 		const { models, modelsStore } = await setup("project-a");
 		const neon = models.getModel("antigravity", "gemini-4-neon")!;
 		const hydrogen = models.getModel("antigravity", "gemini-4-hydrogen")!;
@@ -322,7 +320,6 @@ describe("Antigravity native catalog", () => {
 			thinkingLevelMap: { low: "low", medium: "medium", high: "high", xhigh: "xhigh" },
 		});
 		const carbon = models.getModel("antigravity", "gemini-4-carbon")!;
-		const argon = models.getModel("antigravity", "gemini-4-argon")!;
 		const opus55 = models.getModel("antigravity", "claude-opus-5-5")!;
 		const sonnet55 = models.getModel("antigravity", "claude-sonnet-5-5")!;
 		expect(hydrogen).toMatchObject({
@@ -338,11 +335,8 @@ describe("Antigravity native catalog", () => {
 			maxTokens: 262144,
 			thinkingLevelMap: { low: "low", medium: "medium", high: "high" },
 		});
-		expect(argon).toMatchObject({
-			contextWindow: 1048576,
-			maxTokens: 65536,
-			thinkingLevelMap: { low: "low", medium: "medium", high: "high" },
-		});
+		expect(models.getModel("antigravity", "gemini-4-argon")).toBeUndefined();
+		expect(models.getModel("antigravity", "gemini-3.8-flash")).toBeUndefined();
 		expect(opus55).toMatchObject({
 			contextWindow: 1000000,
 			maxTokens: 128000,
@@ -431,10 +425,6 @@ describe("Antigravity native catalog", () => {
 				labels: { model_enum: "MODEL_PLACEHOLDER_M427" },
 			},
 		});
-		expect(await sentModel(models, "gemini-4-argon", "high")).toMatchObject({
-			model: "gemini-4-argon-high",
-			request: { labels: { model_enum: "MODEL_PLACEHOLDER_M417" } },
-		});
 		expect(await sentModel(models, "claude-opus-5-5", "high")).toMatchObject({
 			model: "claude-opus-5-5-high",
 			request: { labels: { model_enum: "MODEL_PLACEHOLDER_M402" } },
@@ -507,51 +497,14 @@ describe("Antigravity native catalog", () => {
 		});
 	});
 
-	it("prevents corrupted display names when backend display family version conflicts with public model id", async () => {
-		const { models } = await setup("project-a");
-		vi.stubGlobal("fetch", async () =>
-			Response.json({
-				models: {
-					// Backend remapping returning 3.5 display name for 2.5 model
-					"gemini-2.5-flash-thinking": {
-						displayName: "Gemini 3.5 Flash Lite (Thinking)",
-						model: "MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING",
-					},
-					"gemini-2.5-flash-lite": {
-						displayName: "Gemini 3.5 Flash Lite",
-						model: "MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE",
-					},
-					// Backend aliasing across vendor families
-					"gemini-2.5-pro": {
-						displayName: "Claude 3.5 Sonnet",
-						model: "MODEL_GOOGLE_GEMINI_2_5_PRO",
-					},
-					"claude-3-5-sonnet": {
-						displayName: "Claude 4.6 Sonnet",
-						model: "MODEL_CLAUDE_3_5_SONNET",
-					},
-				},
-			}),
-		);
-		await models.refresh({ allowNetwork: true });
-		const m25 = models.getModel("antigravity", "gemini-2.5-flash");
-		const m25lite = models.getModel("antigravity", "gemini-2.5-flash-lite");
-		const m25pro = models.getModel("antigravity", "gemini-2.5-pro");
-		const c35 = models.getModel("antigravity", "claude-3-5-sonnet");
-		expect(m25?.name).toBe("Gemini 2.5 Flash (Antigravity)");
-		expect(m25lite?.name).toBe("Gemini 2.5 Flash Lite (Antigravity)");
-		expect(m25pro?.name).toBe("Gemini 2.5 Pro (Antigravity)");
-		expect(c35?.name).toBe("Claude 3.5 Sonnet (Antigravity)");
-	});
-
-	it("repairs corrupted model names and preserves baseline models when restored from models-store", async () => {
+	it("filters deactivated legacy chat families while preserving active baselines and image models on restore", async () => {
 		const { modelsStore } = await setup("project-a");
 		await modelsStore.write("antigravity", {
 			checkedAt: Date.now(),
 			models: [
 				{
 					id: "gemini-2.5-flash",
-					name: "Gemini 3.5 Flash Lite (Antigravity)",
+					name: "Gemini 2.5 Flash (Antigravity)",
 					api: "antigravity-api",
 					provider: "antigravity",
 					baseUrl: "https://daily-cloudcode-pa.googleapis.com",
@@ -560,7 +513,18 @@ describe("Antigravity native catalog", () => {
 					contextWindow: 1048576,
 					maxTokens: 65536,
 					reasoning: true,
-					antigravityModelEnums: { "gemini-2.5-flash": "ENUM_25" },
+				} as any,
+				{
+					id: "gemini-4-argon",
+					name: "Gemini 4 Argon (Antigravity)",
+					api: "antigravity-api",
+					provider: "antigravity",
+					baseUrl: "https://daily-cloudcode-pa.googleapis.com",
+					input: ["text", "image"],
+					cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 0 },
+					contextWindow: 1048576,
+					maxTokens: 65536,
+					reasoning: true,
 				} as any,
 				{
 					type: "image",
@@ -577,10 +541,9 @@ describe("Antigravity native catalog", () => {
 		});
 		const restored = await setup("project-a", modelsStore);
 		await restored.models.refresh({ allowNetwork: false });
-		const m25 = restored.models.getModel("antigravity", "gemini-2.5-flash");
-		expect(m25?.name).toBe("Gemini 2.5 Flash (Antigravity)");
+		expect(restored.models.getModel("antigravity", "gemini-2.5-flash")).toBeUndefined();
+		expect(restored.models.getModel("antigravity", "gemini-4-argon")).toBeUndefined();
 
-		// Baseline models not present in the store (e.g. gemini-4-hydrogen, gemini-4-carbon, gemini-4-argon) are preserved
 		const hydrogen = restored.models.getModel("antigravity", "gemini-4-hydrogen");
 		expect(hydrogen).toBeDefined();
 		expect(hydrogen?.name).toBe("Gemini 4 Hydrogen (Antigravity)");
@@ -593,21 +556,12 @@ describe("Antigravity native catalog", () => {
 		expect((carbon as any)?.antigravityModelEnums?.["gemini-4-carbon"]).toBe("MODEL_PLACEHOLDER_M437");
 		expect((carbon as any)?.antigravityModelEnums?.["gemini-4-carbon-high"]).toBe("MODEL_PLACEHOLDER_M427");
 		expect((carbon as any)?.antigravityModelEnums?.["gemini-4-carbon-low"]).toBe("MODEL_PLACEHOLDER_M438");
-		const argon = restored.models.getModel("antigravity", "gemini-4-argon");
-		expect(argon).toBeDefined();
-		expect(argon?.name).toBe("Gemini 4 Argon (Antigravity)");
-		// Static enums are preserved on baseline models even when restoring an older store
-		expect((argon as any)?.antigravityModelEnums?.["gemini-4-argon"]).toBe("MODEL_PLACEHOLDER_M418");
-		expect((argon as any)?.antigravityModelEnums?.["gemini-4-argon-low"]).toBe("MODEL_PLACEHOLDER_M419");
 
-		// Image model restored from store preserves its stored name
 		const img = restored.models.getModelOfType("image", "antigravity", "gemini-3.1-flash-image");
 		expect(img?.name).toBe("Gemini 3.1 Flash Image");
-		// Image baseline models not in store are preserved with their canonical name
 		const proImg = restored.models.getModelOfType("image", "antigravity", "gemini-3-pro-image");
 		expect(proImg?.name).toBe("Gemini 3 Pro Image (Antigravity)");
 
-		// Chat models come before image models and are sorted canonically
 		const all = restored.models.getAllModels("antigravity");
 		const chatIndices = all.flatMap((m, i) => (isModelType(m, "chat") ? [i] : []));
 		const imageIndices = all.flatMap((m, i) => (isModelType(m, "image") ? [i] : []));
@@ -623,10 +577,8 @@ describe("Antigravity native catalog", () => {
 		expect(isFamilyVersionMismatch("gemini-2.5-flash", "Gemini 2.5 Flash Lite")).toBe(true);
 		expect(isFamilyVersionMismatch("gemini-2.5-flash-lite", "Gemini 2.5 Flash")).toBe(true);
 		expect(isFamilyVersionMismatch("gemini-2.5-pro", "Gemini 2.5 Flash")).toBe(true);
-		expect(isFamilyVersionMismatch("gemini-4-argon", "Gemini 4 Flash")).toBe(true);
-		expect(isFamilyVersionMismatch("gemini-4-carbon", "Gemini 4 Argon")).toBe(true);
 		expect(isFamilyVersionMismatch("gemini-4-carbon", "Gemini 4 Flash")).toBe(true);
-		expect(isFamilyVersionMismatch("gemini-4-hydrogen", "Gemini 4 Argon")).toBe(true);
+		expect(isFamilyVersionMismatch("gemini-4-hydrogen", "Gemini 4 Neon")).toBe(true);
 		expect(isFamilyVersionMismatch("gemini-4-hydrogen", "Gemini 4 Carbon")).toBe(true);
 		expect(isFamilyVersionMismatch("gemini-4-hydrogen", "Gemini 4 Flash")).toBe(true);
 		expect(isFamilyVersionMismatch("gemini-4-neon", "Gemini 4 Hydrogen")).toBe(true);
@@ -659,21 +611,25 @@ describe("Antigravity native catalog", () => {
 		expect(isFamilyVersionMismatch("claude-opus-5-5", "Claude Opus 5.5")).toBe(false);
 		expect(isFamilyVersionMismatch("gpt-oss-120b", "GPT-OSS 120B")).toBe(false);
 
-		// isSelectableRuntimeModelId accepts gemma
+		// Active consumer families pass; retired/deactivated families and internal slots are blocked
 		expect(isSelectableRuntimeModelId("gemma-2-9b")).toBe(true);
-		expect(isSelectableRuntimeModelId("gemini-2.5-flash")).toBe(true);
-		expect(isSelectableRuntimeModelId("claude-3-5-sonnet")).toBe(true);
-		expect(isSelectableRuntimeModelId("gpt-oss-120b")).toBe(true);
+		expect(isSelectableRuntimeModelId("gemini-4-carbon")).toBe(true);
+		expect(isSelectableRuntimeModelId("gemini-4-hydrogen")).toBe(true);
+		expect(isSelectableRuntimeModelId("claude-sonnet-5-5")).toBe(true);
+		expect(isSelectableRuntimeModelId("gemini-2.5-flash")).toBe(false);
+		expect(isSelectableRuntimeModelId("gemini-3.8-flash")).toBe(false);
+		expect(isSelectableRuntimeModelId("gemini-4-argon")).toBe(false);
+		expect(isSelectableRuntimeModelId("claude-3-5-sonnet")).toBe(false);
+		expect(isSelectableRuntimeModelId("gpt-oss-120b")).toBe(false);
 		expect(isSelectableRuntimeModelId("chat_123")).toBe(false);
 
-		// Server-side slots absent from `agy models` (official picker never offers them)
 		expect(isSelectableRuntimeModelId("gemini-4-hydrogen-sonar")).toBe(false);
 		expect(isSelectableRuntimeModelId("gemini-4-hydrogen-tiered-high")).toBe(false);
 		expect(isSelectableRuntimeModelId("gemini-4-hydrogen-tiered-xhigh")).toBe(false);
+		expect(isSelectableRuntimeModelId("gemini-4-carbon-tiered")).toBe(false);
 		expect(isSelectableRuntimeModelId("gemini-flash-worker-agy")).toBe(false);
-		// Plain -tiered family ids and orchestrator models are user-facing
-		expect(isSelectableRuntimeModelId("gemini-3.8-flash-tiered")).toBe(true);
-		expect(isSelectableRuntimeModelId("gemini-pro-orchestrator-argon")).toBe(true);
+		expect(isSelectableRuntimeModelId("gemini-pro-orchestrator-argon")).toBe(false);
+		expect(isSelectableRuntimeModelId("gemini-pro-agent")).toBe(false);
 	});
 
 	it("recovers valid display name when a group contains both corrupt and clean variant display names", async () => {
@@ -681,23 +637,21 @@ describe("Antigravity native catalog", () => {
 		vi.stubGlobal("fetch", async () =>
 			Response.json({
 				models: {
-					// First variant has corrupted cross-tier display name
-					"gemini-2.5-flash-thinking": {
-						displayName: "Gemini 3.5 Flash Lite (Thinking)",
-						model: "MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING",
+					"gemini-9-nova-thinking": {
+						displayName: "Gemini 4 Carbon (Thinking)",
+						model: "MODEL_NOVA_THINKING",
 					},
-					// Second variant has canonical clean display name
-					"gemini-2.5-flash-low": {
-						displayName: "Gemini 2.5 Flash (Low)",
-						model: "MODEL_GOOGLE_GEMINI_2_5_FLASH_LOW",
+					"gemini-9-nova-low": {
+						displayName: "Gemini 9 Nova (Low)",
+						model: "MODEL_NOVA_LOW",
 					},
 				},
 			}),
 		);
 		await models.refresh({ allowNetwork: true });
-		const m25 = models.getModel("antigravity", "gemini-2.5-flash");
-		expect(m25).toBeDefined();
-		expect(m25?.name).toBe("Gemini 2.5 Flash (Antigravity)");
+		const nova = models.getModel("antigravity", "gemini-9-nova");
+		expect(nova).toBeDefined();
+		expect(nova?.name).toBe("Gemini 9 Nova (Antigravity)");
 	});
 
 	it("merges disjoint model enums and supplies fallback routing for dynamic models from models-store", async () => {
@@ -706,8 +660,8 @@ describe("Antigravity native catalog", () => {
 			checkedAt: Date.now(),
 			models: [
 				{
-					id: "gemini-2.5-flash",
-					name: "Gemini 2.5 Flash (Antigravity)",
+					id: "gemini-9-nova",
+					name: "Gemini 9 Nova (Antigravity)",
 					api: "antigravity-api",
 					provider: "antigravity",
 					baseUrl: "https://daily-cloudcode-pa.googleapis.com",
@@ -716,11 +670,11 @@ describe("Antigravity native catalog", () => {
 					contextWindow: 1048576,
 					maxTokens: 65536,
 					reasoning: true,
-					antigravityModelEnums: { "gemini-2.5-flash": "ENUM_25_FLASH" },
+					antigravityModelEnums: { "gemini-9-nova": "ENUM_NOVA" },
 				} as any,
 				{
-					id: "gemini-2.5-pro",
-					name: "Gemini 2.5 Pro (Antigravity)",
+					id: "gemini-9-pulsar",
+					name: "Gemini 9 Pulsar (Antigravity)",
 					api: "antigravity-api",
 					provider: "antigravity",
 					baseUrl: "https://daily-cloudcode-pa.googleapis.com",
@@ -729,8 +683,7 @@ describe("Antigravity native catalog", () => {
 					contextWindow: 1048576,
 					maxTokens: 65536,
 					reasoning: true,
-					// Lacks antigravityRouting, has different enum
-					antigravityModelEnums: { "gemini-2.5-pro": "ENUM_25_PRO" },
+					antigravityModelEnums: { "gemini-9-pulsar": "ENUM_PULSAR" },
 				} as any,
 			],
 		});
@@ -738,19 +691,17 @@ describe("Antigravity native catalog", () => {
 		const restored = await setup("project-a", modelsStore);
 		await restored.models.refresh({ allowNetwork: false });
 
-		const mFlash = restored.models.getModel("antigravity", "gemini-2.5-flash");
-		const mPro = restored.models.getModel("antigravity", "gemini-2.5-pro");
+		const nova = restored.models.getModel("antigravity", "gemini-9-nova");
+		const pulsar = restored.models.getModel("antigravity", "gemini-9-pulsar");
 
-		// Both models retain both enums through combined merging
-		expect((mFlash as any)?.antigravityModelEnums?.["gemini-2.5-flash"]).toBe("ENUM_25_FLASH");
-		expect((mFlash as any)?.antigravityModelEnums?.["gemini-2.5-pro"]).toBe("ENUM_25_PRO");
-		expect((mPro as any)?.antigravityModelEnums?.["gemini-2.5-flash"]).toBe("ENUM_25_FLASH");
-		expect((mPro as any)?.antigravityModelEnums?.["gemini-2.5-pro"]).toBe("ENUM_25_PRO");
+		expect((nova as any)?.antigravityModelEnums?.["gemini-9-nova"]).toBe("ENUM_NOVA");
+		expect((nova as any)?.antigravityModelEnums?.["gemini-9-pulsar"]).toBe("ENUM_PULSAR");
+		expect((pulsar as any)?.antigravityModelEnums?.["gemini-9-nova"]).toBe("ENUM_NOVA");
+		expect((pulsar as any)?.antigravityModelEnums?.["gemini-9-pulsar"]).toBe("ENUM_PULSAR");
 
-		// Model lacking routing acquired safe fallback routing
-		expect((mPro as any)?.antigravityRouting).toBeDefined();
-		expect((mPro as any)?.antigravityRouting?.defaultRequestId).toBe("gemini-2.5-pro");
-		expect((mPro as any)?.antigravityRouting?.off).toBe("gemini-2.5-pro");
+		expect((pulsar as any)?.antigravityRouting).toBeDefined();
+		expect((pulsar as any)?.antigravityRouting?.defaultRequestId).toBe("gemini-9-pulsar");
+		expect((pulsar as any)?.antigravityRouting?.off).toBe("gemini-9-pulsar");
 	});
 });
 
@@ -764,42 +715,35 @@ describe("Antigravity catalog retirement", () => {
 	it("hides a family whose every variant is tagged Leaving Soon, including its static baseline", () => {
 		const catalog = buildAntigravityCatalog(
 			{
-				"gemini-3.8-flash-low": { ...flash("Fast"), displayName: "Gemini 3.8 Flash (Low)" },
-				"gemini-3.8-flash-high": { ...flash("Fast"), displayName: "Gemini 3.8 Flash (High)" },
-				"gemini-3.7-flash-low": { ...flash("Leaving Soon"), displayName: "Gemini 3.7 Flash (Low)" },
-				"gemini-3.7-flash-high": { ...flash("Leaving Soon"), displayName: "Gemini 3.7 Flash (High)" },
-				"gemini-3.1-pro-low": { ...flash("Leaving Soon"), displayName: "Gemini 3.1 Pro (Low)" },
-				"gemini-pro-agent": { ...flash("Leaving Soon"), displayName: "Gemini 3.1 Pro (High)" },
+				"gemini-4-carbon-low": { ...flash("Fast"), displayName: "Gemini 4 Carbon (Low)" },
+				"gemini-4-carbon-high": { ...flash("Fast"), displayName: "Gemini 4 Carbon (High)" },
+				"gemini-4-hydrogen-low": { ...flash("Leaving Soon"), displayName: "Gemini 4 Hydrogen (Low)" },
+				"gemini-4-hydrogen-high": { ...flash("Leaving Soon"), displayName: "Gemini 4 Hydrogen (High)" },
+				"gemini-4-neon-low": { ...flash("Leaving Soon"), displayName: "Gemini 4 Neon (Low)" },
+				"gemini-4-neon-high": { ...flash("Leaving Soon"), displayName: "Gemini 4 Neon (High)" },
 			},
 			{ models: ANTIGRAVITY_MODELS, routing: ANTIGRAVITY_ROUTING },
 		);
 		const ids = catalog.models.map((model) => model.id);
-		expect(ids).toContain("gemini-3.8-flash");
-		expect(ids).not.toContain("gemini-3.7-flash");
-		expect(ids).not.toContain("gemini-3.1-pro");
-		expect(catalog.retired).toEqual(expect.arrayContaining(["gemini-3.1-pro", "gemini-3.7-flash"]));
+		expect(ids).toContain("gemini-4-carbon");
+		expect(ids).not.toContain("gemini-4-hydrogen");
+		expect(ids).not.toContain("gemini-4-neon");
+		expect(catalog.retired).toEqual(expect.arrayContaining(["gemini-4-hydrogen", "gemini-4-neon"]));
 	});
 
 	it("keeps a family while any variant is untagged", () => {
 		const catalog = buildAntigravityCatalog(
 			{
-				"gemini-3.7-flash-low": { ...flash("Leaving Soon"), displayName: "Gemini 3.7 Flash (Low)" },
-				"gemini-3.7-flash-high": { ...flash(), displayName: "Gemini 3.7 Flash (High)" },
+				"gemini-4-hydrogen-low": { ...flash("Leaving Soon"), displayName: "Gemini 4 Hydrogen (Low)" },
+				"gemini-4-hydrogen-high": { ...flash(), displayName: "Gemini 4 Hydrogen (High)" },
 			},
 			{ models: ANTIGRAVITY_MODELS, routing: ANTIGRAVITY_ROUTING },
 		);
-		expect(catalog.models.map((model) => model.id)).toContain("gemini-3.7-flash");
-		expect(catalog.retired).not.toContain("gemini-3.7-flash");
+		expect(catalog.models.map((model) => model.id)).toContain("gemini-4-hydrogen");
+		expect(catalog.retired).not.toContain("gemini-4-hydrogen");
 	});
 
-	// Live catalog fixture omitting baseline gemini-3.5-flash to verify baseline retirement.
-	const liveWithout35Flash = () => ({
-		"gemini-3.8-flash-low": { ...flash("Fast"), displayName: "Gemini 3.8 Flash (Low)" },
-		"gemini-3.8-flash-medium": { ...flash("Fast"), displayName: "Gemini 3.8 Flash (Medium)" },
-		"gemini-3.8-flash-high": { ...flash("Fast"), displayName: "Gemini 3.8 Flash (High)" },
-		"gemini-4-argon-low": { ...flash("New"), displayName: "Gemini 4 Argon (Low)" },
-		"gemini-4-argon-medium": { ...flash("New"), displayName: "Gemini 4 Argon (Medium)" },
-		"gemini-4-argon-high": { ...flash("New"), displayName: "Gemini 4 Argon (High)" },
+	const liveActiveConsumerCatalog = () => ({
 		"gemini-4-carbon-low": { ...flash("New"), displayName: "Gemini 4 Carbon (Low)" },
 		"gemini-4-carbon-medium": { ...flash("New"), displayName: "Gemini 4 Carbon (Medium)" },
 		"gemini-4-carbon-high": { ...flash("New"), displayName: "Gemini 4 Carbon (High)" },
@@ -815,38 +759,30 @@ describe("Antigravity catalog retirement", () => {
 		"claude-opus-5-5-high": { ...flash(), displayName: "Claude Opus 5.5 (High)" },
 		"claude-sonnet-5-5-low": { ...flash(), displayName: "Claude Sonnet 5.5 (Low)" },
 		"claude-sonnet-5-5-high": { ...flash(), displayName: "Claude Sonnet 5.5 (High)" },
-		"gpt-oss-120b-medium": { ...flash(), displayName: "GPT-OSS 120B (Medium)" },
 	});
 
-	it("omits retired Gemini 3.7/3.6 Flash, Gemini 3.1 Pro, and Claude 4.6 from the static baseline", () => {
+	it("contains only active consumer Gemini 4 and Claude 5.5 families in the static baseline", () => {
 		expect(ANTIGRAVITY_MODELS.map((model) => model.id).sort()).toEqual([
 			"claude-opus-5-5",
 			"claude-sonnet-5-5",
-			"gemini-3.5-flash",
-			"gemini-3.8-flash",
-			"gemini-4-argon",
 			"gemini-4-carbon",
 			"gemini-4-hydrogen",
 			"gemini-4-neon",
-			"gpt-oss-120b",
 		]);
 	});
 
 	it("retires baseline families the live catalog stopped listing", () => {
-		const catalog = buildAntigravityCatalog(liveWithout35Flash(), {
+		const catalog = buildAntigravityCatalog(liveActiveConsumerCatalog(), {
 			models: ANTIGRAVITY_MODELS,
 			routing: ANTIGRAVITY_ROUTING,
 		});
-		expect(catalog.retired).toEqual(["gemini-3.5-flash"]);
+		expect(catalog.retired).toEqual([]);
 		expect(catalog.models.map((model) => model.id).sort()).toEqual([
 			"claude-opus-5-5",
 			"claude-sonnet-5-5",
-			"gemini-3.8-flash",
-			"gemini-4-argon",
 			"gemini-4-carbon",
 			"gemini-4-hydrogen",
 			"gemini-4-neon",
-			"gpt-oss-120b",
 		]);
 	});
 
@@ -895,31 +831,31 @@ describe("Antigravity catalog retirement", () => {
 	it("keeps removed families hidden after an offline restart from the models store", async () => {
 		const modelsStore = new InMemoryModelsStore();
 		const { models } = await setup("project-a", modelsStore);
-		vi.stubGlobal("fetch", async () => Response.json({ models: liveWithout35Flash() }));
+		vi.stubGlobal("fetch", async () => Response.json({ models: liveActiveConsumerCatalog() }));
 		expect((await models.refresh({ allowNetwork: true })).errors.size).toBe(0);
-		for (const id of ["gemini-3.5-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.1-pro"]) {
+		for (const id of ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-4-argon", "gpt-oss-120b"]) {
 			expect(models.getModel("antigravity", id)).toBeUndefined();
 		}
 		const restored = await setup("project-a", modelsStore);
 		await restored.models.refresh({ allowNetwork: false });
-		for (const id of ["gemini-3.5-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.1-pro"]) {
+		for (const id of ["gemini-3.5-flash", "gemini-3.8-flash", "gemini-4-argon", "gpt-oss-120b"]) {
 			expect(restored.models.getModel("antigravity", id)).toBeUndefined();
 		}
-		expect(restored.models.getModel("antigravity", "gemini-3.8-flash")).toBeDefined();
+		expect(restored.models.getModel("antigravity", "gemini-4-carbon")).toBeDefined();
 	});
 
 	it("does not re-add retired models from the static baseline when restoring the models store", async () => {
 		const modelsStore = new InMemoryModelsStore();
 		const first = await setup("project-a", modelsStore);
-		const flash38 = first.models.getModel("antigravity", "gemini-3.8-flash")!;
+		const carbon = first.models.getModel("antigravity", "gemini-4-carbon")!;
 		await modelsStore.write("antigravity", {
 			checkedAt: Date.now(),
-			models: [{ ...flash38, antigravityRetired: ["gemini-3.5-flash"] } as AntigravityModel],
+			models: [{ ...carbon, antigravityRetired: ["gemini-4-neon"] } as AntigravityModel],
 		});
 		const restored = await setup("project-a", modelsStore);
 		await restored.models.refresh({ allowNetwork: false });
-		expect(restored.models.getModel("antigravity", "gemini-3.8-flash")).toBeDefined();
-		expect(restored.models.getModel("antigravity", "gemini-3.5-flash")).toBeUndefined();
+		expect(restored.models.getModel("antigravity", "gemini-4-carbon")).toBeDefined();
+		expect(restored.models.getModel("antigravity", "gemini-4-neon")).toBeUndefined();
 	});
 });
 
@@ -927,7 +863,7 @@ it.each([false, true])("uses only a discovered replacement after 404 (replacemen
 	const { models } = await setup("project-a");
 	const runtimes: string[] = [];
 	const result = await models.completeSimple(
-		models.getModel("antigravity", "gemini-3.8-flash")!,
+		models.getModel("antigravity", "gemini-4-carbon")!,
 		{ messages: [{ role: "user", content: "Hi", timestamp: 0 }] },
 		{
 			reasoning: "high",
@@ -935,7 +871,7 @@ it.each([false, true])("uses only a discovered replacement after 404 (replacemen
 				if (String(url).includes("fetchAvailableModels"))
 					return Response.json({
 						models: replacement
-							? { "gemini-alias-agent": { displayName: "Gemini 3.8 Flash (High)", model: "MODEL_LIVE" } }
+							? { "gemini-alias-agent": { displayName: "Gemini 4 Carbon (High)", model: "MODEL_LIVE" } }
 							: {},
 					});
 				const payload = JSON.parse(String(init?.body));
@@ -948,7 +884,7 @@ it.each([false, true])("uses only a discovered replacement after 404 (replacemen
 			},
 		},
 	);
-	expect(runtimes.every((id) => id === "gemini-3.8-flash-high" || (replacement && id === "gemini-alias-agent"))).toBe(
+	expect(runtimes.every((id) => id === "gemini-4-carbon-high" || (replacement && id === "gemini-alias-agent"))).toBe(
 		true,
 	);
 	expect(result.stopReason, result.errorMessage).toBe(replacement ? "stop" : "error");

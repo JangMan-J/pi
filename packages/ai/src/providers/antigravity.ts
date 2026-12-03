@@ -3,6 +3,7 @@ import {
 	buildAntigravityCatalog,
 	comparePublicModels,
 	humanizePublicId,
+	isBlockedAntigravityModelId,
 	isFamilyVersionMismatch,
 } from "../api/antigravity/grouping.ts";
 import { ANTIGRAVITY_MODEL_ENUM, ANTIGRAVITY_MODELS, ANTIGRAVITY_ROUTING } from "../api/antigravity/models.ts";
@@ -30,7 +31,7 @@ type AntigravityProviderModel = AntigravityModel | ImageModel<"antigravity-image
  * Bump when persisted routing or grouping output changes shape or meaning, so a
  * catalog written by an older build is refreshed instead of trusted for 4h.
  */
-const CATALOG_SCHEMA_VERSION = 3;
+const CATALOG_SCHEMA_VERSION = 4;
 
 /**
  * Identifies the account and schema that produced a persisted catalog. Stored in
@@ -93,7 +94,9 @@ export function antigravityProvider(): Provider<"antigravity-api"> {
 				const restored = context.stored.models.filter(
 					(model): model is AntigravityProviderModel =>
 						model.provider === "antigravity" &&
-						((isModelType(model, "chat") && model.api === "antigravity-api") ||
+						((isModelType(model, "chat") &&
+							model.api === "antigravity-api" &&
+							!isBlockedAntigravityModelId(model.id)) ||
 							(isModelType(model, "image") && model.api === "antigravity-images")),
 				);
 				if (restored.length) {
