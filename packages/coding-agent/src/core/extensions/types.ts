@@ -1986,7 +1986,7 @@ export interface ExtensionAPI {
 	setVirtualModelState<TState = unknown>(provider: string, id: string, state: TState): void;
 
 	/** Record sidecar or background helper model usage in the session without adding a conversation message. */
-	appendUsage(kind: string, provider: string, model: string, usage: Usage, note?: string): UsageEntry;
+	appendUsage(record: UsageRecord): void;
 
 	/** Shared event bus for extension communication. */
 	events: EventBus;
@@ -2198,6 +2198,11 @@ export type SendUserMessageHandler = (
 
 export type AppendEntryHandler = <T = unknown>(customType: string, data?: T) => void;
 
+/** Usage recorded with `pi.appendUsage()`: `kind` names its source (e.g. "subagent"), `note` qualifies it. */
+export type UsageRecord = Pick<UsageEntry, "kind" | "provider" | "model" | "usage" | "note">;
+
+export type AppendUsageHandler = (record: UsageRecord) => void;
+
 export type SetSessionNameHandler = (name: string) => void;
 
 export type GetSessionNameHandler = () => string | undefined;
@@ -2272,7 +2277,6 @@ export interface ExtensionRuntimeState {
 	registerVirtualModel: (definition: VirtualModelDefinition, extensionPath?: string) => void;
 	unregisterVirtualModel: (provider: string, id: string) => void;
 	setVirtualModelState: (provider: string, id: string, state: unknown) => void;
-	appendUsage: (kind: string, provider: string, model: string, usage: Usage, note?: string) => UsageEntry;
 }
 
 /**
@@ -2283,6 +2287,7 @@ export interface ExtensionActions {
 	sendMessage: SendMessageHandler;
 	sendUserMessage: SendUserMessageHandler;
 	appendEntry: AppendEntryHandler;
+	appendUsage: AppendUsageHandler;
 	setSessionName: SetSessionNameHandler;
 	getSessionName: GetSessionNameHandler;
 	setLabel: SetLabelHandler;

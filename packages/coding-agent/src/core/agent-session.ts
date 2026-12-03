@@ -132,7 +132,6 @@ import {
 	type SessionEntry,
 	SessionManager,
 	type SessionProjection,
-	type UsageEntry,
 } from "./session-manager.ts";
 import {
 	applyToolModifiers,
@@ -1611,10 +1610,15 @@ export class AgentSession {
 	}
 
 	/** Record sidecar or background helper model usage in the session without adding a conversation message. */
-	appendUsage(kind: string, provider: string, model: string, usage: Usage, note?: string): UsageEntry {
-		const entry = this.sessionManager.appendUsage(kind, provider, model, usage, note);
+	appendUsage(record: { kind: string; provider: string; model: string; usage: Usage; note?: string }): void {
+		const entry = this.sessionManager.appendUsage(
+			record.kind,
+			record.provider,
+			record.model,
+			record.usage,
+			record.note,
+		);
 		this._emit({ type: "entry_appended", entry });
-		return entry;
 	}
 
 	/** Snapshot unexpired prompt-cache state across physical models on the current session branch. */
@@ -3690,6 +3694,7 @@ export class AgentSession {
 						this._emit({ type: "entry_appended", entry });
 					}
 				},
+				appendUsage: (record) => this.appendUsage(record),
 				setSessionName: (name) => {
 					this.setSessionName(name);
 				},
@@ -3773,7 +3778,6 @@ export class AgentSession {
 				setVirtualModelState: (provider, id, state) => {
 					this.setVirtualModelState(provider, id, state);
 				},
-				appendUsage: (kind, provider, model, usage, note) => this.appendUsage(kind, provider, model, usage, note),
 			},
 		);
 	}
