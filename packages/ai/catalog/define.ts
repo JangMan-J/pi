@@ -135,6 +135,14 @@ export function modelsDevModels<TApi extends Api>(
 		};
 		const model = options.map ? options.map(base, source) : base;
 		if (!model) continue;
+		// FORK-INVARIANT(google-long-decode): Gemini 4+ chat models get a 131k two-hop budget.
+		if (
+			(ctx.providerId === "google" || ctx.providerId === "google-vertex") &&
+			/^gemini-(?:[4-9]|[1-9]\d)(?:-|$)/i.test(model.id) &&
+			!/(?:^|-)(?:image|tts|transcribe|embedding)(?:-|$)/i.test(model.id)
+		) {
+			model.maxTokens = Math.max(model.maxTokens, 131072);
+		}
 		if (options.recordReasoning !== false) ctx.recordModelsDevSource(model, source);
 		models.push(model);
 	}
