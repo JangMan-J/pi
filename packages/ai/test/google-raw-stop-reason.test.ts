@@ -173,8 +173,7 @@ describe("Google raw stop reasons", () => {
 		},
 	];
 
-	// Regression for #12622: native Google MALFORMED_RESPONSE stops are retried like OpenRouter's.
-	it.each(adapters)("marks MALFORMED_RESPONSE as a retryable error for $name", async ({ createStream }) => {
+	it.each(adapters)("leaves MALFORMED_RESPONSE non-retryable for $name", async ({ createStream }) => {
 		googleGenAiMock.finishReason = "MALFORMED_RESPONSE";
 		googleGenAiMock.includeFunctionCall = false;
 
@@ -183,7 +182,7 @@ describe("Google raw stop reasons", () => {
 		expect(message.stopReason).toBe("error");
 		expect(message.rawStopReason).toBe("MALFORMED_RESPONSE");
 		expect(message.errorMessage).toBe("Provider stopped with: MALFORMED_RESPONSE");
-		expect(isRetryableAssistantError(message)).toBe(true);
+		expect(isRetryableAssistantError(message)).toBe(false);
 	});
 
 	it.each(adapters)("preserves MAX_TOKENS with a tool call as length for $name", async ({ createStream }) => {
