@@ -20,7 +20,12 @@ import { type McpServerConfig, McpServerRegistry, validateMcpServerConfig } from
 import { readPiManifest } from "../pi-manifest.ts";
 import { createSyntheticSourceInfo, getSyntheticPathSource, isSyntheticPath } from "../source-info.ts";
 import { time } from "../timings.ts";
-import type { ModelRouteRequest, VirtualModelDefinition } from "../virtual-models.ts";
+import type {
+	ModelRouteOutcome,
+	ModelRouteRequest,
+	VirtualModelDefinition,
+	VirtualStreamRequest,
+} from "../virtual-models.ts";
 import type {
 	EntryRenderer,
 	Extension,
@@ -103,6 +108,10 @@ function getAliases(): Record<string, string> {
 		"ai/dist/providers/all.js",
 		"@earendil-works/pi-ai/providers/all",
 	);
+	const piVirtualModelsEntry = resolveWorkspaceOrImport(
+		"virtual-models/dist/index.js",
+		"@earendil-works/pi-virtual-models",
+	);
 
 	_aliases = {
 		"@earendil-works/pi-coding-agent": piCodingAgentEntry,
@@ -113,6 +122,7 @@ function getAliases(): Record<string, string> {
 		"@earendil-works/pi-ai/models": piAiModelsEntry,
 		"@earendil-works/pi-ai/oauth": piAiOauthEntry,
 		"@earendil-works/pi-ai": piAiCompatEntry,
+		"@earendil-works/pi-virtual-models": piVirtualModelsEntry,
 		"@mariozechner/pi-coding-agent": piCodingAgentEntry,
 		"@mariozechner/pi-agent-core": piAgentCoreEntry,
 		"@mariozechner/pi-tui": piTuiEntry,
@@ -121,6 +131,7 @@ function getAliases(): Record<string, string> {
 		"@mariozechner/pi-ai/models": piAiModelsEntry,
 		"@mariozechner/pi-ai/oauth": piAiOauthEntry,
 		"@mariozechner/pi-ai": piAiCompatEntry,
+		"@mariozechner/pi-virtual-models": piVirtualModelsEntry,
 		typebox: typeboxEntry,
 		"typebox/compile": typeboxCompileEntry,
 		"typebox/value": typeboxValueEntry,
@@ -242,6 +253,7 @@ export function createExtensionRuntime(): ExtensionRuntime {
 				({ definition }) => definition.provider !== provider || definition.id !== id,
 			);
 		},
+		setVirtualModelState: notInitialized,
 	};
 
 	return runtime;
@@ -522,9 +534,21 @@ function createExtensionAPI(
 			assertActive();
 			// Routing runs after the runner binds, so the context is created per request. The state
 			// comes from the session branch that this router wrote.
+			const { route: extRoute, stream: extStream, onOutcome: extOnOutcome, ...base } = model;
 			const definition: VirtualModelDefinition = {
-				...model,
-				route: (request) => model.route(request as ModelRouteRequest<TState>, runtime.createContext()),
+				...base,
+				route: (request) => extRoute(request as ModelRouteRequest<TState>, runtime.createContext()),
+				...(extStream
+					? {
+							stream: (request) => extStream(request as VirtualStreamRequest<TState>, runtime.createContext()),
+						}
+					: {}),
+				...(extOnOutcome
+					? {
+							onOutcome: (outcome) =>
+								extOnOutcome(outcome as ModelRouteOutcome<TState>, runtime.createContext()),
+						}
+					: {}),
 			};
 			applyRuntimeChange(() => runtime.registerVirtualModel(definition, extension.path));
 		},
@@ -532,6 +556,11 @@ function createExtensionAPI(
 		unregisterVirtualModel(provider: string, id: string) {
 			assertActive();
 			applyRuntimeChange(() => runtime.unregisterVirtualModel(provider, id));
+		},
+
+		setVirtualModelState<TState>(provider: string, id: string, nextState: TState) {
+			assertActive();
+			runtime.setVirtualModelState(provider, id, nextState);
 		},
 
 		events: {
