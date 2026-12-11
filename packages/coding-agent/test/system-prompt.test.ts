@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { EMIT_MODEL_PROMPT_SECTION } from "../src/core/fork-flags.ts";
 import type { Skill } from "../src/core/skills.ts";
 import { createSyntheticSourceInfo } from "../src/core/source-info.ts";
 import { buildSystemPrompt } from "../src/core/system-prompt.ts";
@@ -54,21 +55,27 @@ describe("buildSystemPrompt", () => {
 			expect(customPrompt.startsWith("You are Exact.\n\n<cwd>")).toBe(true);
 		});
 
-		test("names the model before the working directory, also with a custom prompt", () => {
+		test("gates the model section behind EMIT_MODEL_PROMPT_SECTION (fork), also with a custom prompt", () => {
 			const model = { id: "qwen/qwen4-35b-a3b", name: "Qwen4 35B A3B", provider: "openrouter" };
 			const prompt = buildSystemPrompt({ cwd: "/tmp", model, selectedTools: [], contextFiles: [], skills: [] });
-			expect(prompt).toContain(
-				"<model>\nYou are powered by the model Qwen4 35B A3B (id: qwen/qwen4-35b-a3b, provider: openrouter).\n</model>\n\n<cwd>",
-			);
-
 			const custom = buildSystemPrompt({
 				customPrompt: "You are Exact.",
 				cwd: "/tmp",
 				model: { ...model, name: model.id },
 			});
-			expect(custom).toBe(
-				"You are Exact.\n\n<model>\nYou are powered by the model qwen/qwen4-35b-a3b (provider: openrouter).\n</model>\n\n<cwd>\n/tmp\n</cwd>",
-			);
+			if (EMIT_MODEL_PROMPT_SECTION) {
+				expect(prompt).toContain(
+					"<model>\nYou are powered by the model Qwen4 35B A3B (id: qwen/qwen4-35b-a3b, provider: openrouter).\n</model>\n\n<cwd>",
+				);
+				expect(custom).toBe(
+					"You are Exact.\n\n<model>\nYou are powered by the model qwen/qwen4-35b-a3b (provider: openrouter).\n</model>\n\n<cwd>\n/tmp\n</cwd>",
+				);
+			} else {
+				// Fork: the model+provider naming is a 'pi' tell; the section is suppressed entirely.
+				expect(prompt).not.toContain("<model>");
+				expect(prompt).not.toContain("You are powered by the model");
+				expect(custom).toBe("You are Exact.\n\n<cwd>\n/tmp\n</cwd>");
+			}
 			expect(buildSystemPrompt({ cwd: "/tmp" })).not.toContain("<model>");
 		});
 
@@ -128,7 +135,7 @@ describe("buildSystemPrompt", () => {
 			expect(prompt).toContain(expected);
 		});
 
-		test("instructs models to resolve pi docs and examples under absolute base paths", () => {
+		test("points at docs through the neutral $DOCS_DIR variable, no PI token or absolute path", () => {
 			const prompt = buildSystemPrompt({
 				contextFiles: [],
 				skills: [],
@@ -136,12 +143,13 @@ describe("buildSystemPrompt", () => {
 			});
 
 			expect(prompt).toContain(
-				"- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory",
+				"For information regarding your own capabilities, self-modification, and your current environment, " +
+					"refer to the documentation in $DOCS_DIR.",
 			);
-			expect(prompt).toContain("environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md)");
-			expect(prompt).toContain(
-				"Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.",
-			);
+			expect(prompt).not.toContain("Pi documentation");
+			// The variable is neutral (no 'PI' tell) and unresolved (no absolute install path on the wire).
+			expect(prompt).not.toContain("PI_DOCS_DIR");
+			expect(prompt).not.toContain("node_modules");
 		});
 	});
 
