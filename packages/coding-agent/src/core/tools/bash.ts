@@ -14,6 +14,7 @@ import {
 	untrackDetachedChildPid,
 } from "../../utils/shell.ts";
 import type { ExtensionContext, ToolDefinition } from "../extensions/types.ts";
+import { SESSION_ENV_GUIDELINE } from "../fork-flags.ts";
 import { OutputAccumulator, type OutputSnapshot } from "./output-accumulator.ts";
 import { BASH_UPDATE_THROTTLE_MS, createShellRenderers } from "./renderers/bash.ts";
 import { type TypeBoxAgentTool, wrapToolDefinition } from "./tool-definition-wrapper.ts";
@@ -44,7 +45,7 @@ const bashSchema = Type.Object({
 
 export const bashToolSystemPromptContribution = {
 	snippet: "Execute bash commands (ls, grep, find, etc.)",
-	guidelines: ["You can inspect PI_* environment variables for current model and session details."],
+	guidelines: [SESSION_ENV_GUIDELINE],
 } as const;
 
 export type BashToolInput = Static<typeof bashSchema>;
@@ -236,16 +237,23 @@ function resolveSpawnContext(
 	delete env.PI_PROVIDER;
 	delete env.PI_MODEL;
 	delete env.PI_REASONING_LEVEL;
+	// Fork: AGENT_* mirrors of the session vars — the prompt names these instead of PI_*
+	// (a 'PI' token in the system instruction is a harness tell). PI_* stays for compatibility.
+	delete env.AGENT_SESSION_ID;
+	delete env.AGENT_SESSION_FILE;
+	delete env.AGENT_PROVIDER;
+	delete env.AGENT_MODEL;
+	delete env.AGENT_REASONING_LEVEL;
 	if (exposeSessionEnvironment && ctx) {
 		const model = ctx.model;
-		env.PI_SESSION_ID = ctx.sessionManager.getSessionId();
+		env.PI_SESSION_ID = env.AGENT_SESSION_ID = ctx.sessionManager.getSessionId();
 		const sessionFile = ctx.sessionManager.getSessionFile();
-		if (sessionFile) env.PI_SESSION_FILE = sessionFile;
+		if (sessionFile) env.PI_SESSION_FILE = env.AGENT_SESSION_FILE = sessionFile;
 		if (model) {
-			env.PI_PROVIDER = model.provider;
-			env.PI_MODEL = model.id;
+			env.PI_PROVIDER = env.AGENT_PROVIDER = model.provider;
+			env.PI_MODEL = env.AGENT_MODEL = model.id;
 		}
-		if (ctx.thinkingLevel) env.PI_REASONING_LEVEL = ctx.thinkingLevel;
+		if (ctx.thinkingLevel) env.PI_REASONING_LEVEL = env.AGENT_REASONING_LEVEL = ctx.thinkingLevel;
 	}
 	const baseContext: BashSpawnContext = { command, cwd, env };
 	return spawnHook ? spawnHook(baseContext) : baseContext;
