@@ -13,6 +13,7 @@ import {
 import { getModel } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
 import { describe, expect, test } from "vitest";
+import { EMIT_MODEL_PROMPT_SECTION } from "../src/core/fork-flags.ts";
 import { createAgentSession } from "../src/core/sdk.ts";
 import { SessionManager } from "../src/core/session-manager.ts";
 import { SettingsManager } from "../src/core/settings-manager.ts";
@@ -45,7 +46,11 @@ describe("system prompt updates", () => {
 			const head = harness.session.messages[0];
 			if (head?.role !== "system") throw new Error("expected system message");
 			expect(head.content).toBe("");
-			expect(Object.keys(head.sections ?? {})).toEqual(["preamble", "tools", "rules", "docs", "model", "cwd"]);
+			expect(Object.keys(head.sections ?? {})).toEqual(
+				EMIT_MODEL_PROMPT_SECTION
+					? ["preamble", "tools", "rules", "docs", "model", "cwd"]
+					: ["preamble", "tools", "rules", "docs", "cwd"],
+			);
 			expect(head.toolsAdded?.map((tool) => tool.name)).toEqual(["read", "bash", "edit", "write"]);
 			expect(getSystemMessageText(head)).toBe(harness.session.systemPrompt);
 		} finally {
@@ -72,17 +77,28 @@ describe("system prompt updates", () => {
 			await harness.session.prompt("one");
 			const head = requests[0]?.messages[0];
 			if (head?.role !== "system") throw new Error("expected system message");
-			expect(head.sections?.model).toBe(
-				`<model>\nYou are powered by the model One (id: faux-1, provider: ${provider}).\n</model>`,
-			);
+			if (EMIT_MODEL_PROMPT_SECTION) {
+				expect(head.sections?.model).toBe(
+					`<model>\nYou are powered by the model One (id: faux-1, provider: ${provider}).\n</model>`,
+				);
+			} else {
+				// Fork: model section gated off (EMIT_MODEL_PROMPT_SECTION=false).
+				expect(head.sections?.model).toBeUndefined();
+			}
 
 			await harness.session.setModel(harness.getModel("faux-2")!);
-			expect(harness.session.systemPrompt).toContain("You are powered by the model Two (id: faux-2");
 			await harness.session.prompt("two");
 			const update = requests[1]?.messages.filter((message) => message.role === "system").at(-1);
-			expect(update?.sections).toEqual({
-				model: `<model>\nYou are powered by the model Two (id: faux-2, provider: ${provider}).\n</model>`,
-			});
+			if (EMIT_MODEL_PROMPT_SECTION) {
+				expect(harness.session.systemPrompt).toContain("You are powered by the model Two (id: faux-2");
+				expect(update?.sections).toEqual({
+					model: `<model>\nYou are powered by the model Two (id: faux-2, provider: ${provider}).\n</model>`,
+				});
+			} else {
+				// Fork: no model section to patch on a model switch.
+				expect(harness.session.systemPrompt).not.toContain("You are powered by the model");
+				expect(update?.sections?.model).toBeUndefined();
+			}
 			expect(getCurrentSystemPrompt(harness.session.messages)).toBe(harness.session.systemPrompt);
 		} finally {
 			harness.cleanup();
