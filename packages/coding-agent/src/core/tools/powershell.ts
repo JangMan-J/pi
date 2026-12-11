@@ -1,5 +1,6 @@
 import { win32 } from "node:path";
 import { getPowerShellConfig } from "../../utils/shell.ts";
+import { SESSION_ENV_GUIDELINE } from "../fork-flags.ts";
 import {
 	type BashOperations,
 	type BashSpawnContext,
@@ -26,7 +27,7 @@ const WINDOWS_POWERSHELL_EXIT_SUFFIX =
 
 export const powershellToolSystemPromptContribution = {
 	snippet: "Execute PowerShell commands",
-	guidelines: ["You can inspect PI_* environment variables for current model and session details."],
+	guidelines: [SESSION_ENV_GUIDELINE],
 } as const;
 
 export type PowerShellOperations = BashOperations;
