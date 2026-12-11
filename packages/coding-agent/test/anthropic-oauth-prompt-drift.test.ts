@@ -1,7 +1,7 @@
 import {
+	isPiDocsSection,
 	MINIMAL_ANTHROPIC_OAUTH_PROMPT,
 	PI_DEFAULT_PROMPT_PREFIX,
-	PI_DOCS_SECTION_ANCHOR,
 	PI_OWNED_SECTIONS,
 	PI_TOOLS_FILLER_ANCHOR,
 } from "@earendil-works/pi-ai/api/anthropic-oauth/constants";
@@ -26,13 +26,17 @@ function buildPrompt(): string {
 }
 
 describe("Anthropic OAuth system prompt drift", () => {
-	it("matches the real builder anchors and round-trips its prompt byte-for-byte", () => {
+	it("recognizes the real builder's sections and round-trips its prompt byte-for-byte", () => {
 		const built = buildPrompt();
 		expect(built.startsWith(PI_DEFAULT_PROMPT_PREFIX)).toBe(true);
 		const chunks = parseSystemPromptChunks(built);
 		expect(chunks[0]?.name).toBeNull();
 		for (const name of PI_OWNED_SECTIONS) expect(chunks.some((chunk) => chunk.name === name)).toBe(true);
-		expect(chunks.find((chunk) => chunk.name === "docs")?.body).toContain(PI_DOCS_SECTION_ANCHOR);
+		// Structural recognition, not prose: whatever wording the builder emits, the same
+		// predicate the runtime shaping uses must identify its docs section.
+		const docsBody = chunks.find((chunk) => chunk.name === "docs")?.body;
+		expect(docsBody).toBeDefined();
+		expect(isPiDocsSection(docsBody!)).toBe(true);
 		expect(chunks.find((chunk) => chunk.name === "tools")?.body).toContain(PI_TOOLS_FILLER_ANCHOR);
 		expect(renderSystemPromptChunks(chunks)).toBe(built);
 	});
