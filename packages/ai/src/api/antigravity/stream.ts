@@ -46,6 +46,7 @@ import type {
 	TranscriptContext as Context,
 	Model,
 	ProviderEnv,
+	SystemMessage,
 	TextContent,
 	Tool,
 	ToolCall,
@@ -54,8 +55,8 @@ import { createAssistantMessageEventStream } from "../../utils/event-stream.ts";
 import { shortHash } from "../../utils/hash.ts";
 import { headersToRecord, providerHeadersToRecord } from "../../utils/headers.ts";
 import { sleep } from "../../utils/sleep.ts";
-import { ownedSlice } from "../../utils/text.ts";
-import { getCurrentSystemPrompt, getCurrentTools } from "../../utils/transcript.ts";
+import { getSystemMessageText, ownedSlice } from "../../utils/text.ts";
+import { getCurrentSystemMessage, getCurrentSystemPrompt, getCurrentTools } from "../../utils/transcript.ts";
 import {
 	getGeminiMajorVersion,
 	requiresToolCallId,
@@ -142,17 +143,37 @@ const SERVER_REJECTED_TEXT =
 // a user turn passes. The guard matches loosely, so any variant of that identity sentence (with or without "pi" or
 // "a coding agent harness") is replaced. Live probe 2026-11-14 23:15Z: the full default prompt with 17 tools returns 200
 // on gemini-4-carbon-high and gemini-4-hydrogen-high with the replacement below.
-const PI_DEFAULT_IDENTITY =
-	/you\s+are\s+a\s+coding\s+assistant(?:\s+running\s+inside\s+[^,.\n]+)?(?:,\s+a\s+coding\s+agent\s+harness)?\.[ ]?/gi;
-const PI_DEFAULT_IDENTITY_REPLACEMENT =
-	// The official Antigravity CLI's <identity> section, sent verbatim by every agy request
-	// (snoop capture 2026-11-18). The rest of pi's preamble — tools, rules, project context —
-	// stays pi's own; only the identity phrase is swapped for parity with the official client.
+// The official Antigravity CLI's <identity> section, sent verbatim by every agy request
+// (snoop capture 2026-11-18). It is a FULL replacement for pi's system prompt preamble:
+// pi's preamble ends where the tagged sections (<tools>, <rules>, skills, extensions,
+// project context) begin, and those stay pi's own, as in the pre-sync fork.
+const ANTIGRAVITY_IDENTITY_SECTION =
 	"<identity>\n" +
 	"You are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.\n" +
 	"You are working with a USER to solve their task.\n" +
 	"The USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.\n" +
-	"</identity>\n";
+	"</identity>";
+
+/**
+ * Replace pi's system prompt preamble with agy's <identity> section, keeping every tagged
+ * section that follows (tools, rules, docs, skills, project context, cwd) untouched.
+ * Structured prompts carry the preamble in the `preamble` section; plain-string prompts
+ * carry it in `content`, where it ends at the first tagged section. A preamble with no
+ * tagged sections is replaced whole — it is all pi system prompt.
+ */
+function replacePreambleWithIdentity(message: SystemMessage): string {
+	if (message.sections?.preamble !== undefined) {
+		return getSystemMessageText({
+			...message,
+			content: "",
+			sections: { ...message.sections, preamble: ANTIGRAVITY_IDENTITY_SECTION },
+		});
+	}
+	const promptText = getSystemMessageText(message);
+	const firstSection = promptText.search(/^<[a-z_]+>/m);
+	if (firstSection === -1) return ANTIGRAVITY_IDENTITY_SECTION;
+	return `${ANTIGRAVITY_IDENTITY_SECTION}\n\n${promptText.slice(firstSection)}`;
+}
 // Live probe 2026-11-15: Antigravity answers the same detail-less 429 to this generated docs clause,
 // including with one user turn and no history. Shortening only this clause returns STOP.
 const PI_CODEMODE_MODEL_LIST =
@@ -951,14 +972,16 @@ export async function buildRequest(
 	options: AntigravityStreamOptions,
 	runtimeModel: string,
 ): Promise<AntigravityGenerateRequest> {
-	const systemPromptText = resolveCurrentSystemPrompt(context);
+	const systemMessage = getCurrentSystemMessage(context.messages);
+	const systemPromptText = systemMessage ? getSystemMessageText(systemMessage) : "";
 	const declaredTools = resolveCurrentTools(context);
-	const systemParts = systemPromptText
+	const systemParts = systemMessage
 		? [
 				{
-					text: sanitizeText(systemPromptText)
-						.replace(PI_DEFAULT_IDENTITY, PI_DEFAULT_IDENTITY_REPLACEMENT)
-						.replace(PI_CODEMODE_MODEL_LIST, "codemode (docs/codemode.md)"),
+					text: sanitizeText(replacePreambleWithIdentity(systemMessage)).replace(
+						PI_CODEMODE_MODEL_LIST,
+						"codemode (docs/codemode.md)",
+					),
 				},
 			]
 		: [{ text: ANTIGRAVITY_SYSTEM_INSTRUCTION }, { text: ANTIGRAVITY_NO_PREAMBLE_INSTRUCTION }];
