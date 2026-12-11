@@ -73,9 +73,7 @@ describe("AgentSession dynamic tool registration", () => {
 		});
 
 		const bashTool = session.agent.state.tools.find((tool) => tool.name === "bash")!;
-		expect(session.systemPrompt).toContain(
-			"You can inspect PI_* environment variables for current model and session details.",
-		);
+		expect(session.systemPrompt).toContain("Inspect $AGENT_* for information about your running process.");
 		await bashTool.execute("bash-env", { command: "printf ok" });
 		expect(sessionEnv).toMatchObject({
 			PI_SESSION_ID: session.sessionId,
@@ -83,6 +81,12 @@ describe("AgentSession dynamic tool registration", () => {
 			PI_PROVIDER: model.provider,
 			PI_MODEL: model.id,
 			PI_REASONING_LEVEL: session.thinkingLevel,
+			// Fork: AGENT_* mirrors the prompt names instead of PI_*.
+			AGENT_SESSION_ID: session.sessionId,
+			AGENT_SESSION_FILE: session.sessionFile,
+			AGENT_PROVIDER: model.provider,
+			AGENT_MODEL: model.id,
+			AGENT_REASONING_LEVEL: session.thinkingLevel,
 		});
 
 		const optedOutBashTool = session.agent.state.tools.find((tool) => tool.name === "bash_without_session_env")!;
@@ -92,6 +96,11 @@ describe("AgentSession dynamic tool registration", () => {
 		expect(optedOutEnv).not.toHaveProperty("PI_PROVIDER");
 		expect(optedOutEnv).not.toHaveProperty("PI_MODEL");
 		expect(optedOutEnv).not.toHaveProperty("PI_REASONING_LEVEL");
+		expect(optedOutEnv).not.toHaveProperty("AGENT_SESSION_ID");
+		expect(optedOutEnv).not.toHaveProperty("AGENT_SESSION_FILE");
+		expect(optedOutEnv).not.toHaveProperty("AGENT_PROVIDER");
+		expect(optedOutEnv).not.toHaveProperty("AGENT_MODEL");
+		expect(optedOutEnv).not.toHaveProperty("AGENT_REASONING_LEVEL");
 
 		session.dispose();
 	});
