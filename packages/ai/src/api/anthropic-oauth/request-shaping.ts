@@ -107,9 +107,6 @@ export async function shapeOAuthPayload(
 			: firstUser?.content.find((block) => block.type === "text");
 	const text = typeof firstText === "string" ? firstText : firstText?.type === "text" ? firstText.text : "";
 	const billing = await buildBillingHeader(text, version);
-	// Thread continuations keep the shaped system too: Anthropic rejects a continuation
-	// without top-level `system` with a billing-shaped 400 (measured 2026-11-16), so the
-	// old `thread: continue` omission here undid the system anthropic-messages.ts sent.
 	const system = [
 		...(billing ? [{ type: "text" as const, text: billing }] : []),
 		...(typeof params.system === "string" ? [{ type: "text" as const, text: params.system }] : (params.system ?? []))
@@ -143,13 +140,25 @@ function buildOAuthRequestHeaders(
 	return Object.fromEntries(merged.values());
 }
 
+type ThreadParam = { type: "create" } | { type: "continue"; previous_message_id: string };
+
+/** The pinned SDK types do not include the `thread` request field yet. */
+export type ThreadedParams = MessageCreateParamsStreaming & { thread?: ThreadParam };
+
+// The thread inherits these declarations from its create request. Apply the rule to the final SDK body.
+function threadWireParams(params: ThreadedParams): ThreadedParams {
+	if (params.thread?.type !== "continue") return params;
+	const { system: _system, tools: _tools, ...continuation } = params;
+	return continuation;
+}
+
 /**
  * Self-contained OAuth request wrapper for `anthropic-messages.ts` so upstream
  * `anthropic-messages.ts` only needs a 2-line hook.
  */
 export async function createAnthropicMessagesRequest(
 	client: Anthropic,
-	initialParams: MessageCreateParamsStreaming,
+	initialParams: ThreadedParams,
 	requestOptions: { signal?: AbortSignal; timeout?: number; maxRetries?: number; headers?: ProviderHeaders },
 	isOAuth: boolean,
 	modelHeaders?: ProviderHeaders,
@@ -161,7 +170,7 @@ export async function createAnthropicMessagesRequest(
 	},
 ): Promise<() => Promise<Response>> {
 	if (!isOAuth) {
-		return () => client.beta.messages.create(initialParams, requestOptions).asResponse();
+		return () => client.beta.messages.create(threadWireParams(initialParams), requestOptions).asResponse();
 	}
 	let oauthVersion = resolveClaudeCodeVersion(options?.env);
 	const ccSessionId = await claudeCodeSessionId(options?.sessionId);
@@ -171,7 +180,9 @@ export async function createAnthropicMessagesRequest(
 	return async () => {
 		for (;;) {
 			try {
-				return await client.beta.messages.create(params, { ...requestOptions, headers }).asResponse();
+				return await client.beta.messages
+					.create(threadWireParams(params), { ...requestOptions, headers })
+					.asResponse();
 			} catch (error) {
 				if (options?.signal?.aborted) throw error;
 				oauthVersion = recoverClaudeCodeVersion(error, oauthVersion, recoveredVersion, options?.env);
