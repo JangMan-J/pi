@@ -48,7 +48,10 @@ export async function buildBillingHeader(text: string, version: string): Promise
 	const sampled = [4, 7, 20].map((index) => text[index] || "0").join("");
 	const cch = (await sha256(text)).slice(0, 5);
 	const suffix = (await sha256(`59cf53e54c78${sampled}${version}`)).slice(0, 3);
-	return `${BILLING_MARKER} cc_version=${version}.${suffix}; cc_entrypoint=sdk-cli; cch=${cch};`;
+	// cc_entrypoint=cli, not sdk-cli: sdk-* labels draw the 5-hour window ~2-3x faster for the same
+	// tokens (gotgenes/pi-anthropic-auth#83 measured 11% vs 4%; anthropics/claude-code#97074).
+	// The label is plain text — neither hash reads it — and cli matches the claude-cli UA/x-app we send.
+	return `${BILLING_MARKER} cc_version=${version}.${suffix}; cc_entrypoint=cli; cch=${cch};`;
 }
 
 function restoreDroppedCacheControl(messages: BetaMessageParam[], cacheControl: BetaCacheControlEphemeral): void {
