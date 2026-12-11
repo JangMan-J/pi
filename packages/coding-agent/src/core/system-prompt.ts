@@ -4,6 +4,7 @@
 
 import { getSystemMessageText } from "@earendil-works/pi-ai";
 import { getDocsPath, getExamplesPath, getReadmePath } from "../config.ts";
+import { EMIT_MODEL_PROMPT_SECTION } from "./fork-flags.ts";
 import { formatSkillsForPrompt, type Skill } from "./skills.ts";
 
 export interface BuildSystemPromptOptions {
@@ -199,7 +200,8 @@ export function buildSystemPromptSections(input: BuildSystemPromptOptions): Syst
 		if (skillsPrompt) promptSections.skills = skillsPrompt;
 	}
 	// Some models (Qwen4) reason far less on agent turns when the prompt does not name them.
-	if (model) promptSections.model = renderModel(model);
+	// Fork: gated by EMIT_MODEL_PROMPT_SECTION (fork-flags.ts) — the model+provider naming is a 'pi' tell.
+	if (model && EMIT_MODEL_PROMPT_SECTION) promptSections.model = renderModel(model);
 	promptSections.cwd = cwd.replace(/\\/g, "/");
 	for (const [name, content] of Object.entries(customSections)) {
 		if (content) promptSections[name] = content;

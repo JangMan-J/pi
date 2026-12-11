@@ -324,9 +324,11 @@ export function getThinkingConfig(model: Model<Api>, effort: string | undefined)
 			}
 			const level = clampThinkingLevel(googleModel, effort as ThinkingLevel);
 			if (level === "off") return undefined;
+			const apiLevel = toGoogleThinkingLevel(resolveGoogleThinkingLevel(googleModel, level));
 			return {
 				includeThoughts: true,
-				thinkingLevel: toGoogleThinkingLevel(resolveGoogleThinkingLevel(googleModel, level)),
+				// agy emits xhigh as the numeric 100, low/medium/high as strings (snoop capture 2026-12-11).
+				thinkingLevel: apiLevel === "XHIGH" ? 100 : apiLevel,
 			};
 		}
 		if (!effort || effort === "off") return { includeThoughts: false, thinkingBudget: 0 };

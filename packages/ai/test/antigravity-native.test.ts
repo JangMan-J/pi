@@ -674,7 +674,8 @@ it.each(["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"])(
 			const request = await buildRequest(current, context, "project", { reasoning: effort }, id);
 			expect(request.request.generationConfig?.thinkingConfig).toEqual({
 				includeThoughts: true,
-				thinkingLevel: effort.toUpperCase(),
+				// agy emits xhigh as numeric 100, other levels as uppercase strings.
+				thinkingLevel: effort === "xhigh" ? 100 : effort.toUpperCase(),
 			});
 			expect(request.request.generationConfig?.maxOutputTokens).toBe(262144);
 		}
