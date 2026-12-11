@@ -36,7 +36,7 @@ function assistant(modelId: string): AssistantMessage {
 }
 
 describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
-	it("swaps pi's default identity line for agy's <identity> section", async () => {
+	it("replaces pi's whole preamble with agy's <identity> section, keeping tagged sections", async () => {
 		const preamble =
 			"You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n\n<tools>\n- read: Read file contents\n</tools>";
 		const request = await buildRequest(
@@ -53,8 +53,8 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 			),
 		).toBe(true);
 		expect(text).toContain("User requests are enclosed within <USER_REQUEST> tags.\n</identity>\n");
-		// The rest of pi's preamble survives the swap.
-		expect(text).toContain("Help users inspect files, run commands, and modify code.");
+		// The tagged sections after the preamble survive; pi's own preamble text does not.
+		expect(text).not.toContain("Help users inspect files, run commands, and modify code.");
 		expect(text).toContain("- read: Read file contents");
 		expect(text).not.toMatch(/inside pi/i);
 	});

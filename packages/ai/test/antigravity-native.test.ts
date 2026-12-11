@@ -38,6 +38,9 @@ const context = normalizeContext({
 	messages: [{ role: "user", content: "Hello", timestamp: 1 }],
 });
 const apiKey = JSON.stringify({ token: credential.access, projectId: credential.projectId });
+/** agy's <identity> section — the full replacement for pi's system prompt preamble on Antigravity. */
+const AGY_IDENTITY =
+	"<identity>\nYou are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.\nYou are working with a USER to solve their task.\nThe USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.\n</identity>";
 const model = antigravityProvider()
 	.getModels()
 	.find((model) => model.id === "gemini-4-carbon")!;
@@ -151,7 +154,7 @@ describe("native Antigravity", () => {
 			"gemini-4-carbon-low",
 		);
 		expect(request.request.contents).toEqual([{ role: "user", parts: [{ text: wrappedUserText(text) }] }]);
-		expect(request.request.systemInstruction).toEqual({ role: "user", parts: [{ text: "System" }] });
+		expect(request.request.systemInstruction).toEqual({ role: "user", parts: [{ text: AGY_IDENTITY }] });
 	});
 	it("is a built-in provider without any extension", () => {
 		const models = builtinModels();
@@ -196,7 +199,7 @@ describe("native Antigravity", () => {
 			project: "test-project",
 			model: "gemini-4-carbon-high",
 			testMarker: true,
-			request: { systemInstruction: { parts: [{ text: "Be concise." }] } },
+			request: { systemInstruction: { parts: [{ text: AGY_IDENTITY }] } },
 		});
 		expect(result.usage).toMatchObject({ input: 7, cacheRead: 3, output: 2, totalTokens: 12 });
 		expect(order).toEqual(["payload", "fetch", "response", "event"]);
@@ -449,7 +452,7 @@ describe("server-rejected text", () => {
 		"You are pair programming with a user to solve coding tasks. Be concise, practical, and tool-aware.";
 	const bare = normalizeContext({ messages: [{ role: "user", content: "Hello", timestamp: 1 }] });
 
-	it("replaces pi's default identity line, which Antigravity rejects in the system instruction", async () => {
+	it("replaces pi's whole system prompt preamble with agy's <identity> section", async () => {
 		const ctx = normalizeContext({
 			systemPrompt:
 				"You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
@@ -458,14 +461,16 @@ describe("server-rejected text", () => {
 		const request = await buildRequest(model, ctx, "project", {}, "gemini-4-carbon-low");
 		expect(request.request.systemInstruction.parts).toEqual([
 			{
-				text: "<identity>\nYou are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.\nYou are working with a USER to solve their task.\nThe USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.\n</identity>\nHelp users inspect files, run commands, and modify code.",
+				text: "<identity>\nYou are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.\nYou are working with a USER to solve their task.\nThe USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.\n</identity>",
 			},
 		]);
 		expect(findServerRejectedText(request.request)).toBeUndefined();
+		// Any preamble variant is replaced whole — the pi identity line never reaches the wire.
 		for (const variant of [
 			"You are a coding assistant running inside a coding agent harness. Help users.",
 			"You are a coding assistant running inside Pi. Help users.",
 			"You are a coding assistant. Help users.",
+			"You run inside pi, a coding agent harness.",
 		]) {
 			const user = [{ role: "user" as const, content: "test", timestamp: 1 }];
 			const v = await buildRequest(
@@ -477,31 +482,63 @@ describe("server-rejected text", () => {
 			);
 			expect(v.request.systemInstruction.parts).toEqual([
 				{
-					text: "<identity>\nYou are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.\nYou are working with a USER to solve their task.\nThe USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.\n</identity>\nHelp users.",
+					text: "<identity>\nYou are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.\nYou are working with a USER to solve their task.\nThe USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.\n</identity>",
 				},
 			]);
+			expect(findServerRejectedText(v.request)).toBeUndefined();
 		}
-		const custom = await buildRequest(
-			model,
-			normalizeContext({ systemPrompt: "You run inside pi, a coding agent harness.", messages: ctx.messages }),
-			"project",
-			{},
-			"gemini-4-carbon-low",
-		);
-		expect(findServerRejectedText(custom.request)).toBe("inside pi, a coding agent harness");
 	});
 
-	it("rewrites the codemode model-list clause that Antigravity rejects", async () => {
+	it("keeps the tagged sections after the preamble (tools, rules, skills, project context)", async () => {
+		const sections =
+			"<tools>\n- read: Read file contents\n</tools>\n\n<rules>\n- Be concise\n</rules>\n\n<cwd>\n/work\n</cwd>";
+		const ctx = normalizeContext({
+			systemPrompt: `You are a coding assistant running inside pi, a coding agent harness. Help users.\n\n${sections}`,
+			messages: [{ role: "user", content: "test", timestamp: 1 }],
+		});
+		const request = await buildRequest(model, ctx, "project", {}, "gemini-4-carbon-low");
+		const text = request.request.systemInstruction.parts[0].text;
+		expect(text).toBe(
+			"<identity>\nYou are Antigravity, a powerful agentic AI assistant designed by the Google Deepmind team.\nYou are working with a USER to solve their task.\nThe USER will send you requests, which you must always prioritize addressing. User requests are enclosed within <USER_REQUEST> tags.\n</identity>\n\n" +
+				sections,
+		);
+	});
+
+	it("replaces the preamble section of a structured prompt, leaving later section patches intact", async () => {
+		const ctx = normalizeContext({
+			messages: [
+				{
+					role: "system",
+					content: "",
+					sections: {
+						preamble: "You are a coding assistant running inside pi, a coding agent harness. Help users.",
+						tools: "<tools>\n- read: Read file contents\n</tools>",
+					},
+					timestamp: 0,
+				},
+				{ role: "user", content: "test", timestamp: 1 },
+				{ role: "system", content: "", sections: { rules: "<rules>\n- Be concise\n</rules>" }, timestamp: 2 },
+			],
+		});
+		const request = await buildRequest(model, ctx, "project", {}, "gemini-4-carbon-low");
+		const text = request.request.systemInstruction.parts[0].text;
+		expect(text.startsWith("<identity>\nYou are Antigravity,")).toBe(true);
+		expect(text).toContain("<tools>\n- read: Read file contents\n</tools>");
+		expect(text).toContain("<rules>\n- Be concise\n</rules>");
+		expect(text).not.toMatch(/inside pi/i);
+	});
+
+	it("rewrites the codemode model-list clause that Antigravity rejects in a tagged section", async () => {
 		const ctx = normalizeContext({
 			systemPrompt:
-				"Before.\n" +
+				"You are a coding assistant running inside pi.\n\n<docs>\nBefore.\n" +
 				"codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n" +
-				"After.",
+				"After.\n</docs>",
 			messages: [{ role: "user", content: "test", timestamp: 1 }],
 		});
 		const request = await buildRequest(model, ctx, "project", {}, "gemini-4-carbon-low");
 		expect(request.request.systemInstruction.parts).toEqual([
-			{ text: "Before.\ncodemode (docs/codemode.md)\nAfter." },
+			{ text: `${AGY_IDENTITY}\n\n<docs>\nBefore.\ncodemode (docs/codemode.md)\nAfter.\n</docs>` },
 		]);
 	});
 
@@ -522,8 +559,12 @@ describe("server-rejected text", () => {
 	});
 
 	it.each([
-		["system prompt", { systemPrompt: `Rules.\n\n${REJECTED}` }, "Hello"],
-		["lower-case system prompt", { systemPrompt: REJECTED.toLowerCase() }, "Hello"],
+		["tagged system section", { systemPrompt: `Preamble.\n\n<rules>\n${REJECTED}\n</rules>` }, "Hello"],
+		[
+			"lower-case tagged section",
+			{ systemPrompt: `Preamble.\n\n<rules>\n${REJECTED.toLowerCase()}\n</rules>` },
+			"Hello",
+		],
 		["user text with doubled spaces", {}, REJECTED.replace(". Be", ".  Be")],
 	])("finds the sentence in the %s", async (_where, extra, user) => {
 		const request = await buildRequest(
@@ -550,11 +591,14 @@ describe("server-rejected text", () => {
 		expect(findServerRejectedText(request)).toBeUndefined();
 	});
 
-	it("fails without fetching and without retry when the caller's prompt holds the sentence", async () => {
+	it("fails without fetching and without retry when a tagged section holds the sentence", async () => {
 		const fetch = vi.fn();
 		const result = await streamSimple(
 			model,
-			normalizeContext({ systemPrompt: REJECTED, messages: [{ role: "user", content: "Hi", timestamp: 1 }] }),
+			normalizeContext({
+				systemPrompt: `Preamble.\n\n<rules>\n${REJECTED}\n</rules>`,
+				messages: [{ role: "user", content: "Hi", timestamp: 1 }],
+			}),
 			{ apiKey, fetch },
 		).result();
 		expect(fetch).not.toHaveBeenCalled();
