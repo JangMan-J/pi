@@ -61,7 +61,7 @@ import {
 	resolveTranscript,
 	type TranscriptContext,
 } from "../utils/transcript.ts";
-import { createAnthropicMessagesRequest } from "./anthropic-oauth/request-shaping.ts";
+import { createAnthropicMessagesRequest, type ThreadedParams } from "./anthropic-oauth/request-shaping.ts";
 import { compatibleAnthropicToolChoice } from "./anthropic-tool-choice.ts";
 import {
 	getJsonSchemaToolParameters,
@@ -264,11 +264,6 @@ function getAnthropicCompat(model: Model<"anthropic-messages">) {
  * `prepareThreadRequest()` compares it with the previous request of the session and sends
  * only the new part when nothing earlier changed.
  */
-type ThreadParam = { type: "create" } | { type: "continue"; previous_message_id: string };
-
-/** The pinned SDK types do not include the `thread` request field yet. */
-type ThreadedParams = MessageCreateParamsStreaming & { thread?: ThreadParam };
-
 interface ThreadEntry {
 	/** Number of messages in the last full request as sent plus the converted reply. */
 	prefixCount: number;
@@ -318,13 +313,8 @@ registerSessionResourceCleanup((sessionId) => {
  * Hash of everything a `continue` builds on: the settings that must stay the same within a thread
  * and the messages the server already holds.
  *
- * - Settings, as sent: the endpoint (a thread exists on one endpoint only), and the fixed request
- *   fields. A `continue` resends `system` and `tools` (the server rejects one without `system`), but
- *   the thread was created with the earlier values, so this check notices a change to them, including
- *   their cache markers, before the server does. The server rejects
- *   changes to the other fields with `thread_fingerprint_mismatch`; checking them here saves that
- *   rejected request. A fixed field missing here costs only that rejection, which also starts a
- *   new thread.
+ * - Settings: the endpoint, the system and tools inherited from the create request (including
+ *   their cache markers), and the fields each continuation repeats. A change starts a new thread.
  * - Messages, normalized so messages that mean the same to the API hash the same.
  */
 function hashThreadPrefix(
@@ -383,11 +373,6 @@ function prepareThreadRequest(
 		threadState.delete(sessionId);
 		return {
 			body: {
-				// A continuation must carry `system`: Anthropic rejects one without it with a
-				// billing-shaped 400 ("Third-party apps now draw from your extra usage\u2026"),
-				// measured 2026-11-16 on claude-opus-5-5. `tools` is optional for validity but
-				// must stay, or the continued turn cannot call tools. The thread still supplies
-				// the message prefix; only `messages` are trimmed below.
 				...params,
 				messages: params.messages.slice(state.prefixCount),
 				thread: { type: "continue", previous_message_id: state.replyId },
@@ -424,15 +409,6 @@ async function sendThreadRequest(
 		if (signal?.aborted || !(error instanceof Anthropic.APIError)) throw error;
 		const errorCode = getThreadErrorCode(error);
 		const startNewThread = errorCode !== undefined && NEW_THREAD_ERRORS.has(errorCode);
-		// A malformed continuation can be answered with a billing message instead of a thread
-		// error_code: 400 invalid_request_error "Third-party apps now draw from your extra usage,
-		// \u2026" (measured 2026-11-16). A full `create` request is not answered that way, so on a
-		// `continue` this is a thread rejection: resend once in full as a new thread.
-		const disguisedThreadRejection =
-			thread.body.thread?.type === "continue" &&
-			errorCode === undefined &&
-			error.status === 400 &&
-			/extra usage|out of usage/i.test(error.message);
 		// The endpoint can't use threads: it can't thread this request, or it doesn't know the
 		// `thread` field and rejects it without a code ("thread: Extra inputs are not permitted"),
 		// e.g. with an `anthropic-beta` header that lacks the threads beta.
@@ -441,7 +417,7 @@ async function sendThreadRequest(
 			(errorCode === undefined && error.status === 400 && error.message.includes("thread"));
 		// Any other error (prompt too long, unknown model, strict tool limits, ...) is not about the
 		// thread, and resending would only fail again.
-		if (!startNewThread && !threadsUnsupported && !disguisedThreadRejection) throw error;
+		if (!startNewThread && !threadsUnsupported) throw error;
 		// Recorded before the resend, so a failed resend keeps it.
 		appendAssistantMessageDiagnostic(output, {
 			type: "anthropic_thread_fallback",
@@ -449,7 +425,7 @@ async function sendThreadRequest(
 			error: { message: error.message },
 			details: { reason: errorCode ?? String(error.status) },
 		});
-		if (startNewThread || disguisedThreadRejection) {
+		if (startNewThread) {
 			const created = createThreadRequest(thread.sessionId, params);
 			return { response: await send(created.body), thread: created };
 		}
