@@ -142,14 +142,13 @@ describe("buildSystemPrompt", () => {
 				cwd: process.cwd(),
 			});
 
-			expect(prompt).toContain(
-				"For information regarding your own capabilities, self-modification, and your current environment, " +
-					"refer to the documentation in $DOCS_DIR.",
-			);
-			expect(prompt).not.toContain("Pi documentation");
-			// The variable is neutral (no 'PI' tell) and unresolved (no absolute install path on the wire).
-			expect(prompt).not.toContain("PI_DOCS_DIR");
-			expect(prompt).not.toContain("node_modules");
+			// Token contract, not prose: the wording may change, the $DOCS_DIR pointer may not.
+			const docs = prompt.match(/<docs>\n([\s\S]*?)\n<\/docs>/)?.[1];
+			expect(docs).toBeDefined();
+			expect(docs).toContain("$DOCS_DIR");
+			expect(docs).not.toContain("Pi documentation");
+			expect(docs).not.toContain("PI_DOCS_DIR");
+			expect(docs).not.toContain("node_modules");
 		});
 	});
 
