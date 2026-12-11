@@ -6,8 +6,9 @@
 import type { CodemodeJsonSchema } from "@earendil-works/pi-codemode";
 import { searchCatalog } from "@earendil-works/pi-codemode/discovery";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
-import { declaredNamespaces, namespacesOf } from "../codemode/describe.ts";
+import { namespacesOf } from "../codemode/describe.ts";
 import { defineExtension, defineTool } from "../harness/define.ts";
+import { declaredNamespaces } from "../harness/namespaces.ts";
 
 export const TOOL_SEARCH_TOOL_NAME = "tool_search";
 export const DEFAULT_TOOL_SEARCH_LIMIT = 8;
