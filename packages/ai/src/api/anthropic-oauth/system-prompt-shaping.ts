@@ -23,9 +23,9 @@
  * SOFTWARE.
  */
 import {
+	isPiDocsSection,
 	MINIMAL_ANTHROPIC_OAUTH_PROMPT,
 	PI_DEFAULT_PROMPT_PREFIX,
-	PI_DOCS_SECTION_ANCHOR,
 	PI_OWNED_SECTIONS,
 	PI_TOOLS_FILLER_ANCHOR,
 	TEXT_REPLACEMENTS,
@@ -38,7 +38,7 @@ function shapeSection(name: string, body: string): string | undefined {
 	let text = body;
 	for (const rule of TEXT_REPLACEMENTS) text = text.replaceAll(rule.match, rule.replacement);
 	if (name === "preamble" && text.startsWith(PI_DEFAULT_PROMPT_PREFIX)) return MINIMAL_ANTHROPIC_OAUTH_PROMPT;
-	if (name === "docs" && text.startsWith(PI_DOCS_SECTION_ANCHOR)) return undefined;
+	if (name === "docs" && isPiDocsSection(text)) return undefined;
 	if (name === "tools") {
 		const paragraphs = text.split(/\n\n+/);
 		const kept = paragraphs.filter((paragraph) => !paragraph.trimStart().startsWith(PI_TOOLS_FILLER_ANCHOR));
