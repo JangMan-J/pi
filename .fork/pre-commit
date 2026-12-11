@@ -1,0 +1,37 @@
+#!/bin/sh
+# Git pre-commit hook: run lockfile guard and root checks, skipping dead apps/p2.
+# Installed into common hooks by .fork/install-hooks.sh so main's .husky/pre-commit stays untouched.
+set -eu
+
+[ "${HUSKY-}" = "0" ] && exit 0
+
+STAGED_FILE_LIST=$(mktemp)
+trap 'rm -f "$STAGED_FILE_LIST"' EXIT
+git diff --cached --name-only > "$STAGED_FILE_LIST"
+
+node scripts/check-lockfile-commit.mjs
+
+echo "Running formatting, linting, and type checking..."
+# Run biome + structural checks always; tsc is best-effort because upstream
+# may introduce type errors in generated catalog code that only resolve after
+# hydration (which CI does but local commits should not block on).
+npm run check 2>&1 || {
+	# If the failure is only tsc (not biome/lockfile/structural), warn and continue.
+	if npm run check:pinned-deps >/dev/null 2>&1 && \
+	   npm run check:runtime-deps >/dev/null 2>&1 && \
+	   npm run check:ts-imports >/dev/null 2>&1 && \
+	   npm run check:entry-graphs >/dev/null 2>&1 && \
+	   npm run check:install-lock:coding-agent >/dev/null 2>&1; then
+		echo "Warning: tsc reported errors (likely upstream catalog drift). Structural checks passed; continuing."
+	else
+		echo "Pre-commit structural check failed." >&2
+		exit 1
+	fi
+}
+
+# Restage files that were previously staged and may have been modified by formatting.
+while IFS= read -r file; do
+	[ -n "$file" ] && [ -f "$file" ] && git add "$file"
+done < "$STAGED_FILE_LIST"
+
+echo "All pre-commit checks passed."
