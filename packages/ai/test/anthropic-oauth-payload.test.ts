@@ -96,7 +96,7 @@ describe("native Anthropic OAuth shaping", () => {
 		["abcd😀x🌍hello こんにちは", "159", "3e1f2"],
 	])("matches the billing recipe for %s", async (text, suffix, cch) => {
 		expect(await buildBillingHeader(text!, "2.1.280")).toBe(
-			`x-anthropic-billing-header: cc_version=2.1.280.${suffix}; cc_entrypoint=sdk-cli; cch=${cch};`,
+			`x-anthropic-billing-header: cc_version=2.1.280.${suffix}; cc_entrypoint=cli; cch=${cch};`,
 		);
 	});
 
@@ -125,7 +125,7 @@ describe("native Anthropic OAuth shaping", () => {
 		expect(system).toEqual([
 			{
 				type: "text",
-				text: "x-anthropic-billing-header: cc_version=2.1.280.d7b; cc_entrypoint=sdk-cli; cch=3639e;",
+				text: "x-anthropic-billing-header: cc_version=2.1.280.d7b; cc_entrypoint=cli; cch=3639e;",
 			},
 			expect.objectContaining({ text: expect.stringContaining("Keep ALL project instructions.") }),
 		]);
@@ -616,7 +616,7 @@ describe("native Claude Code version recovery", () => {
 		await stream(model, context, { apiKey, fetch: initial.fetch }).result();
 		expect(initial.headers[0]!.get("user-agent")).toBe("claude-cli/2.1.322");
 		expect(billing(initial.payloads[0]!)).toBe(
-			"x-anthropic-billing-header: cc_version=2.1.322.aaf; cc_entrypoint=sdk-cli; cch=3639e;",
+			"x-anthropic-billing-header: cc_version=2.1.322.aaf; cc_entrypoint=cli; cch=3639e;",
 		);
 
 		const wire = capture([() => rejection("2.1.900"), success]);
@@ -626,7 +626,7 @@ describe("native Claude Code version recovery", () => {
 		expect(result.stopReason).toBe("stop");
 		expect(wire.payloads).toHaveLength(2);
 		expect(billing(wire.payloads[1]!)).toBe(
-			"x-anthropic-billing-header: cc_version=2.1.900.b15; cc_entrypoint=sdk-cli; cch=3639e;",
+			"x-anthropic-billing-header: cc_version=2.1.900.b15; cc_entrypoint=cli; cch=3639e;",
 		);
 		expect(wire.payloads[1]!.system).toHaveLength((wire.payloads[0]!.system as unknown[]).length);
 		expect(withoutBilling(wire.payloads[1]!)).toEqual(withoutBilling(wire.payloads[0]!));
