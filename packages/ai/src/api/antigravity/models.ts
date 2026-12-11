@@ -293,7 +293,9 @@ export function antigravityDisplayModelName(id: string): string {
 	}, []);
 	const name = title.join(" ");
 	if (!effort || effort === "thinking") return effort ? `${name} (Thinking)` : name;
-	const labelEffort = effort === "extra-low" ? "Low" : effort.charAt(0).toUpperCase() + effort.slice(1);
+	// agy spells the tier "XHigh" (capture 2026-12-11), not title-cased "Xhigh".
+	const labelEffort =
+		effort === "extra-low" ? "Low" : effort === "xhigh" ? "XHigh" : effort.charAt(0).toUpperCase() + effort.slice(1);
 	return `${name} (${labelEffort})`;
 }
 
