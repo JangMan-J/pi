@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	MINIMAL_ANTHROPIC_OAUTH_PROMPT,
 	PI_DEFAULT_PROMPT_PREFIX,
+	PI_DOCS_DIR_TOKEN,
 	PI_TOOLS_FILLER_ANCHOR,
 } from "../src/api/anthropic-oauth/constants.ts";
 import { shapeOAuthPayload } from "../src/api/anthropic-oauth/request-shaping.ts";
@@ -74,6 +75,18 @@ describe("Anthropic OAuth prompt boundaries", () => {
 				section("tools", "- read: Read file contents"),
 				section("docs", customDocs),
 			].join("\n\n"),
+		);
+	});
+
+	it("drops pi's docs section by the $DOCS_DIR token regardless of wording", () => {
+		// The sentence is deliberately arbitrary: recognition is the token contract, not prose.
+		const input = prompt(
+			section("tools", toolsBody),
+			section("docs", `Any wording at all — the pointer is ${PI_DOCS_DIR_TOKEN} and that is the contract.`),
+		);
+
+		expect(shapeSystemPrompt(input)).toBe(
+			[MINIMAL_ANTHROPIC_OAUTH_PROMPT, section("tools", "- read: Read file contents")].join("\n\n"),
 		);
 	});
 
