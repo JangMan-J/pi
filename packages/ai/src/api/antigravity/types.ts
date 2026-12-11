@@ -86,7 +86,8 @@ export type GeminiToolConfig = {
 export type ThinkingWire = {
 	includeThoughts: boolean;
 	thinkingBudget?: number;
-	thinkingLevel?: string;
+	// agy sends discrete levels as strings ("LOW"/"MEDIUM"/"HIGH") but xhigh as the numeric 100.
+	thinkingLevel?: string | number;
 };
 
 export type GeminiGenerationConfig = {
