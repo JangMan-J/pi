@@ -104,7 +104,8 @@ describe("createAgentSession session manager defaults", () => {
 			thinkingLevel: "high",
 		});
 		expect(session.sessionFile).toBeTruthy();
-		expect(session.systemPrompt).toContain("Inspect $AGENT_* for information about your running process.");
+		expect(session.systemPrompt).toContain("$AGENT_*");
+		expect(session.systemPrompt).not.toContain("PI_*");
 
 		const bashTool = session.agent.state.tools.find((tool) => tool.name === "bash");
 		expect(bashTool).toBeTruthy();
