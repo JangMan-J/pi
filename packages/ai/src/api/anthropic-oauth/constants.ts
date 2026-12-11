@@ -90,13 +90,29 @@ export const PI_OWNED_SECTIONS: readonly string[] = ["tools", "rules", "docs"];
 export const PI_TOOLS_FILLER_ANCHOR = "Additional tools may be available.";
 
 /**
- * Marks a `docs` section as Pi's own documentation block.
- *
- * Extensions may register a section named `docs` of their own, and upstream
- * applies custom sections after the built-ins, so the section is dropped on
- * this anchor rather than on its name alone.
+ * Legacy prose prefix of Pi's upstream documentation block. Kept so prompts built by
+ * upstream/older versions are still recognized; do not pin new tests to this prose.
  */
 export const PI_DOCS_SECTION_ANCHOR = "Pi documentation (read only when the user asks about the harness itself";
+
+/**
+ * Stable token in Pi's generated `docs` section: the neutral env-var pointer set by
+ * ensureAgentDocs(). The sentence around it may be reworded freely; the token is the contract.
+ */
+export const PI_DOCS_DIR_TOKEN = "$DOCS_DIR";
+
+/**
+ * Recognizes Pi's own documentation block by structure, not prose.
+ *
+ * Extensions may register a section named `docs` of their own, and upstream applies custom
+ * sections after the built-ins, so the section is dropped on this predicate rather than on its
+ * name alone. The $DOCS_DIR token is pi's docs pointer contract; the legacy prose must start the
+ * section (quoting it mid-text stays user content). A section embedding the literal token is
+ * taken to reference pi's docs mechanism and is dropped.
+ */
+export function isPiDocsSection(body: string): boolean {
+	return body.includes(PI_DOCS_DIR_TOKEN) || body.startsWith(PI_DOCS_SECTION_ANCHOR);
+}
 
 /**
  * Inline text replacements applied to Pi-generated sections.
