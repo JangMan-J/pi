@@ -17,11 +17,11 @@ const ENDPOINTS = [
 // ANTIGRAVITY_CLIENT_VERSION (bare X.Y.Z, NOAGY_CLIENT_VERSION also works),
 // or override the whole header with ANTIGRAVITY_USER_AGENT.
 export const ANTIGRAVITY_CLIENT_VERSION_ENV = "ANTIGRAVITY_CLIENT_VERSION";
-// Both constants track the installed Antigravity CLI (snoop capture 2026-11-18:
-// antigravity/cli/1.5.11 ... cl=1024248524). A stale pair is a free-to-check tell:
+// Both constants track the installed Antigravity CLI (snoop capture 2026-12-11:
+// antigravity/cli/1.5.29 ... cl=1041714785). A stale pair is a free-to-check tell:
 // re-check both against a fresh capture every agy release, or override with the envs above.
-const BUNDLED_CLIENT_VERSION = "1.5.11";
-const BUNDLED_CLIENT_CL = "1024248524";
+const BUNDLED_CLIENT_VERSION = "1.5.29";
+const BUNDLED_CLIENT_CL = "1041714785";
 const CLIENT_VERSION = /^\d+\.\d+\.\d+$/;
 
 export function resolveAntigravityClientVersion(env?: ProviderEnv): string {
