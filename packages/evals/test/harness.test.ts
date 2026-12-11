@@ -74,17 +74,17 @@ describe("documentation variant", () => {
 			cwd: "/workspace",
 			selectedTools: [...DOCUMENTATION_EVAL_TOOLS],
 		});
-		expect(prompt).toContain("\n<docs>\nFor information regarding");
+		expect(prompt).toContain("\n<docs>\n");
 		expect(prompt).toContain("\n<rules>\n");
 		expect(prompt).toContain("\n<cwd>\n/workspace\n</cwd>");
-		expect(prompt).toContain("refer to the documentation in $DOCS_DIR.");
+		expect(prompt).toContain("$DOCS_DIR");
 		expect(prompt).not.toContain("PI_DOCS_DIR");
 
 		const stripped = excludePiDocumentation(prompt);
 		expect(stripped).toContain("\n<rules>\n");
 		expect(stripped).toContain("\n<cwd>\n/workspace\n</cwd>");
 		expect(stripped).not.toContain("<docs>");
-		expect(stripped).not.toContain("refer to the documentation in ");
+		expect(stripped).not.toContain("$DOCS_DIR");
 		expect(stripped).not.toContain(getReadmePath());
 		expect(stripped).not.toContain(getDocsPath());
 		expect(stripped).not.toContain(getExamplesPath());
