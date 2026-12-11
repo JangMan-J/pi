@@ -249,16 +249,17 @@ function asTextParts(content: unknown): Array<GeminiTextPart | GeminiInlineDataP
 	});
 }
 
-/** Local ISO-8601 timestamp with numeric offset, the format agy's <ADDITIONAL_METADATA> line uses. */
+/** Local ISO-8601 timestamp the way agy's <ADDITIONAL_METADATA> line formats it: RFC3339 with
+ * `Z` at UTC and a numeric offset otherwise (agy capture 2026-12-11: "...T11:12:30Z"). */
 function localTimeIso(now = new Date()): string {
 	const pad = (value: number, length = 2) => String(value).padStart(length, "0");
 	const offsetMinutes = -now.getTimezoneOffset();
-	const sign = offsetMinutes >= 0 ? "+" : "-";
 	const abs = Math.abs(offsetMinutes);
+	const offset =
+		offsetMinutes === 0 ? "Z" : `${offsetMinutes > 0 ? "+" : "-"}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 	return (
 		`${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` +
-		`T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}` +
-		`${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`
+		`T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}${offset}`
 	);
 }
 
