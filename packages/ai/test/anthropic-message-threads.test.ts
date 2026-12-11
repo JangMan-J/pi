@@ -130,7 +130,7 @@ function fingerprint({ body, betas }: CapturedRequest): string {
 
 /**
  * Fake Anthropic endpoint: records request bodies and beta lists, and answers from a queue or with a
- * plain reply. Like the real server, it rejects a `continue` whose fixed fields differ from the thread's.
+ * plain reply. A continuation rejects create-only fields and changes to the thread’s fixed fields.
  */
 function harness() {
 	const requests: CapturedRequest[] = [];
@@ -142,6 +142,9 @@ function harness() {
 		const beta = new Headers(init?.headers).get("anthropic-beta");
 		const request = { body, betas: beta ? beta.split(",") : [] };
 		requests.push(request);
+		if (body.thread?.type === "continue" && (Object.hasOwn(body, "system") || Object.hasOwn(body, "tools"))) {
+			return errorResponse(400, "thread continuation contains create-only fields");
+		}
 		const next = queue.shift();
 		if (next) return next(request);
 		const id = `msg_${requests.length}`;
@@ -237,15 +240,18 @@ describe("Anthropic message threads", () => {
 		const result = await say(h, messages);
 
 		expect(result.stopReason).toBe("stop");
-		const [create, next] = h.requests;
+		messages.push(user("third"));
+		expect((await say(h, messages)).stopReason).toBe("stop");
+		expect(h.requests).toHaveLength(3);
+		const [create, next, third] = h.requests;
+		expect(third.body.thread).toEqual({ type: "continue", previous_message_id: "msg_2" });
+		expect(third.body.messages).toHaveLength(1);
 		expect(create.body.thread).toEqual({ type: "create" });
 		expect(create.body.system).toBeDefined();
 		expect(create.body.tools).toBeDefined();
 		expect(next.body.thread).toEqual({ type: "continue", previous_message_id: "msg_1" });
-		// A continuation must carry `system` (and keeps `tools`): Anthropic answers a
-		// continuation without `system` with a billing-shaped 400 (measured 2026-11-16).
-		expect(next.body.system).toEqual(create.body.system);
-		expect(next.body.tools).toEqual(create.body.tools);
+		expect(next.body).not.toHaveProperty("system");
+		expect(next.body).not.toHaveProperty("tools");
 		// The first user message had string content turned into a cached block on request 1,
 		// and plain string content on request 2; the cache marker moved to the new message.
 		expect(create.body.messages[0].content).toEqual([
@@ -271,8 +277,8 @@ describe("Anthropic message threads", () => {
 
 		const next = h.requests[1];
 		expect(next.body.thread).toEqual({ type: "continue", previous_message_id: "msg_tool" });
-		expect(next.body.system).toEqual(h.requests[0].body.system);
-		expect(next.body.tools).toEqual(h.requests[0].body.tools);
+		expect(next.body).not.toHaveProperty("system");
+		expect(next.body).not.toHaveProperty("tools");
 		expect(next.body.messages).toHaveLength(1);
 		expect(next.body.messages[0]).toMatchObject({
 			role: "user",
@@ -373,6 +379,7 @@ describe("Anthropic message threads", () => {
 		expect(resend.body.thread).toEqual({ type: "create" });
 		expect(resend.body.messages).toHaveLength(3);
 		expect(resend.body.system).toBeDefined();
+		expect(resend.body.tools).toBeDefined();
 		expect(resend.betas).toEqual(rejected.betas);
 		expect(result.diagnostics).toHaveLength(1);
 		expect(result.diagnostics![0]).toMatchObject({
@@ -407,31 +414,6 @@ describe("Anthropic message threads", () => {
 		expect(later.body).not.toHaveProperty("thread");
 		// The resend was accepted with the threads beta, so the beta list stays the same.
 		expect(later.betas).toEqual(h.requests[0].betas);
-	});
-
-	it("resends in full as a new thread after a billing-shaped 400 on continue", async () => {
-		const h = harness();
-		const messages = [user("first")];
-		await say(h, messages);
-		messages.push(user("second"));
-		// No thread error_code and no "thread" in the message: the disguised rejection
-		// measured live when a continuation was malformed.
-		h.queue.push(() =>
-			errorResponse(
-				400,
-				"Third-party apps now draw from your extra usage, not your plan limits. Add more at claude.ai/settings/usage and keep going.",
-			),
-		);
-		const result = await say(h, messages);
-
-		expect(result.stopReason).toBe("stop");
-		expect(h.requests).toHaveLength(3);
-		const [, rejected, resend] = h.requests;
-		expect(rejected.body.thread?.type).toBe("continue");
-		expect(resend.body.thread).toEqual({ type: "create" });
-		expect(resend.body.messages).toHaveLength(3);
-		expect(resend.body.system).toBeDefined();
-		expect(result.diagnostics?.[0]).toMatchObject({ type: "anthropic_thread_fallback" });
 	});
 
 	it("does not resend a billing-shaped 400 on create", async () => {
@@ -474,6 +456,8 @@ describe("Anthropic message threads", () => {
 
 	it.each([
 		[400, "prompt is too long: 250000 tokens > 200000 maximum"],
+		[400, "You are out of usage."],
+		[400, "Third-party apps now draw from your extra usage."],
 		[404, "model: claude-test"],
 	])("passes a %s that is not about the thread on without resending", async (status, message) => {
 		const h = harness();
