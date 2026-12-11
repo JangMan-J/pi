@@ -264,6 +264,18 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 		);
 	});
 
+	it("formats the default local time with Z at UTC, as agy does (capture 2026-12-11)", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2026-12-11T11:12:30Z"));
+		vi.stubEnv("TZ", "UTC");
+		try {
+			expect(formatUserTurnText("hi")).toContain("The current local time is: 2026-12-11T11:12:30Z.");
+		} finally {
+			vi.unstubAllEnvs();
+			vi.useRealTimers();
+		}
+	});
+
 	it("derives v4 cascade/trajectory ids and a stable negative-int64 session id per session", async () => {
 		const context = normalizeContext({ messages: [{ role: "user", content: "hi", timestamp: 1 }] });
 		const first = await resolveSessionTrajectory(context, "session-a");
@@ -355,6 +367,8 @@ describe("antigravity wire shaping (snoop capture 2026-11-18)", () => {
 		expect(antigravityDisplayModelName("gemini-3.5-flash-extra-low")).toBe("Gemini 3.5 Flash (Low)");
 		expect(antigravityDisplayModelName("gemini-3.1-pro-low")).toBe("Gemini 3.1 Pro (Low)");
 		expect(antigravityDisplayModelName("gemini-4-carbon-high")).toBe("Gemini 4 Carbon (High)");
+		// agy spells the tier XHigh, not title-cased Xhigh (capture 2026-12-11).
+		expect(antigravityDisplayModelName("gemini-4-neon-xhigh")).toBe("Gemini 4 Neon (XHigh)");
 		expect(antigravityDisplayModelName("claude-sonnet-4-6")).toBe("Claude Sonnet 4.6");
 	});
 });
