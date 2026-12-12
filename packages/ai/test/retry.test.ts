@@ -256,8 +256,6 @@ describe("provider retry classification", () => {
 		"waited 73.4s in queue, reaching this model's admission ceiling of 60s; retry after the hinted delay",
 		'{"type":"error","error":{"details":null,"type":"api_error","message":"Unable to complete this request right now. Please try again."},"request_id":"req_011CgfE1bTgPTDsor4TsApFv"}',
 		"Provider finish_reason: error",
-		// Regression for #12622: transient Gemini malformed-response stops on native Google adapters.
-		"Provider stopped with: MALFORMED_RESPONSE",
 		"Provider returned an empty response",
 		"Upstream error from Relace: The model stopped before completing the response.",
 	])("retries temporary provider failures: %s", (errorMessage) => {
@@ -288,6 +286,17 @@ describe("provider retry classification", () => {
 		'{"type":"error","error":{"type":"api_error","message":"Monthly quota exceeded"}}',
 	])("does not retry: %s", (errorMessage) => {
 		expect(isRetryableAssistantError(fauxAssistantMessage("", { stopReason: "error", errorMessage }))).toBe(false);
+	});
+
+	it("does not retry native Google MALFORMED_RESPONSE stops", () => {
+		expect(
+			isRetryableAssistantError(
+				fauxAssistantMessage("", {
+					stopReason: "error",
+					errorMessage: "Provider stopped with: MALFORMED_RESPONSE",
+				}),
+			),
+		).toBe(false);
 	});
 });
 
