@@ -402,6 +402,11 @@ export interface ExtensionContext {
 	getRouteCacheSnapshot?(): ModelRouteCacheSnapshot;
 	/** Trigger compaction without awaiting completion. */
 	compact(options?: CompactOptions): void;
+	/**
+	 * Commit boundary drafts (such as a ready background compaction) while the session is idle.
+	 * Returns false without modifying state if a run or compaction is active.
+	 */
+	commitIdleBoundary?(entries: SessionBoundaryDraft[]): boolean;
 	/** Get the current effective system prompt. */
 	getSystemPrompt(): string;
 }
@@ -1082,6 +1087,8 @@ export interface BoundaryState {
 export interface BoundaryResult {
 	entries?: SessionBoundaryDraft[];
 	continue?: boolean;
+	/** Request Pi's automatic threshold compaction before the next turn or settlement without aborting an active run. */
+	compact?: boolean;
 }
 
 /** Fired before final settlement. May append entries and ensure one next provider request. */
@@ -1520,6 +1527,8 @@ export interface ToolCallEventResult {
 	 * Early termination only happens when every finalized tool result in the batch sets this to true.
 	 */
 	terminate?: boolean;
+	/** Defer execution as a non-error batch yield (also halts nested codemode loops cleanly). */
+	yield?: boolean;
 }
 
 /** Result from user_bash event handler */
@@ -2307,6 +2316,7 @@ export interface ExtensionContextActions {
 	getContextUsage: () => ContextUsage | undefined;
 	getRouteCacheSnapshot?: () => ModelRouteCacheSnapshot;
 	compact: (options?: CompactOptions) => void;
+	commitIdleBoundary?: (entries: SessionBoundaryDraft[]) => boolean;
 	getSystemPrompt: () => string;
 	getSystemPromptOptions?: () => BuildSystemPromptOptions;
 	/** Backs `ExtensionToolContext.executeTool()`. Without it, nested calls fail. */

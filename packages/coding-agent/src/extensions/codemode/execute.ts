@@ -564,6 +564,8 @@ export async function executeCodemode(
 	const samples = new Map(
 		callable.map((tool) => [tool.name, renderToolSample(toCodemodeDeclaration(tool, guidelines?.get(tool.name)))]),
 	);
+	const yieldController = new AbortController();
+	let yieldReason: string | undefined;
 	const rows: NestedRows = {
 		start: (name, args) => {
 			const record: CodemodeNestedCall = { id: `${toolCallId}/?`, name, args: previewArgs(args), status: "running" };
@@ -578,6 +580,16 @@ export async function executeCodemode(
 			const outcome = await ctx.executeTool(tool.name, args, { signal: callSignal });
 			record.id = outcome.toolCall.id;
 			record.durationMs = performance.now() - rowStartedAt;
+			// FORK-INVARIANT(batch-yield): nested yield halts QuickJS cleanly while keeping prior output and non-error status.
+			if (outcome.result.yield === true) {
+				const reason = textOf(outcome.result) || `Yielded before "${tool.name}"`;
+				record.status = "cancelled";
+				record.error = truncateText(reason, ERROR_PREVIEW_CHARS);
+				yieldReason ??= reason;
+				yieldController.abort();
+				publish();
+				return new Promise(() => {});
+			}
 			if (outcome.isError) {
 				record.status = callSignal.aborted ? "cancelled" : "error";
 				record.error = truncateText(textOf(outcome.result) || `Tool "${tool.name}" failed`, ERROR_PREVIEW_CHARS);
@@ -659,8 +671,9 @@ export async function executeCodemode(
 			},
 		});
 		const store = ctx ? readCodemodeStore(ctx.sessionManager.getBranch()) : {};
+		const sandboxSignal = signal ? AbortSignal.any([signal, yieldController.signal]) : yieldController.signal;
 		result = await sandbox.execute(code, {
-			signal,
+			signal: sandboxSignal,
 			store,
 			pendingNamespaces: pending.names,
 			executePending: pending.execute,
@@ -686,8 +699,13 @@ export async function executeCodemode(
 		// pi extension: a returned value is appended like text().
 		if (result.value !== undefined) scriptOutput.push({ type: "text", text: valueText(result.value) });
 	}
+	const yielded = !result.ok && yieldReason !== undefined && !signal?.aborted;
 	const items = formatOutput(scriptOutput);
-	if (!result.ok) items.push({ type: "text", text: `Script error:\n${formatError(result, calls)}` });
+	if (yielded) {
+		items.push({ type: "text", text: `[Batch yielded: ${yieldReason}]` });
+	} else if (!result.ok) {
+		items.push({ type: "text", text: `Script error:\n${formatError(result, calls)}` });
+	}
 	if (generatedImages > 0 && !items.some((item) => item.type === "image")) {
 		items.push({
 			type: "text",
@@ -703,14 +721,15 @@ export async function executeCodemode(
 	// next to its image and is never cut.
 	const output = joinAdjacentText(await saveImages(truncated.items));
 	const wallTime = ((performance.now() - startedAt) / 1000).toFixed(1);
-	const header = `${result.ok ? "Script completed" : "Script failed"}\nWall time ${wallTime} seconds\nOutput:\n`;
+	const succeeded = result.ok || yielded;
+	const header = `${succeeded ? "Script completed" : "Script failed"}\nWall time ${wallTime} seconds\nOutput:\n`;
 	const details = snapshot();
 	if (truncated.fullOutputPath) details.fullOutputPath = truncated.fullOutputPath;
 	return {
 		content: [{ type: "text", text: header }, ...output],
 		details,
 		...(modelUsage ? { usage: modelUsage } : {}),
-		...(result.ok ? {} : { isError: true }),
+		...(succeeded ? {} : { isError: true }),
 	};
 }
 
