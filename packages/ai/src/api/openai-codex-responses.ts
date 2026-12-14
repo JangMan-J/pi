@@ -1606,17 +1606,22 @@ async function processWebSocketStream(
 		if (options?.signal?.aborted) {
 			keepConnection = false;
 		} else if (useCachedContext && entry && output.responseId) {
-			const responseItems = convertResponsesMessages(
-				model,
-				normalizeContext({ messages: [output] }),
-				CODEX_TOOL_CALL_PROVIDERS,
-				{ grammarToolInputProperties },
-			).filter((item) => item.type !== "function_call_output" && item.type !== "custom_tool_call_output");
-			entry.continuation = {
-				lastRequestBody: fullBody,
-				lastResponseId: output.responseId,
-				lastResponseItems: responseItems,
-			};
+			// FORK-INVARIANT(openai-codex-ws): clear continuation after input_transformations so delta turns do not encrypt reasoning against a server-transformed prefix.
+			if (output.diagnostics?.some((diagnostic) => diagnostic.type === "openai_input_transformations")) {
+				entry.continuation = undefined;
+			} else {
+				const responseItems = convertResponsesMessages(
+					model,
+					normalizeContext({ messages: [output] }),
+					CODEX_TOOL_CALL_PROVIDERS,
+					{ grammarToolInputProperties },
+				).filter((item) => item.type !== "function_call_output" && item.type !== "custom_tool_call_output");
+				entry.continuation = {
+					lastRequestBody: fullBody,
+					lastResponseId: output.responseId,
+					lastResponseItems: responseItems,
+				};
+			}
 		}
 	} catch (error) {
 		if (entry) {
