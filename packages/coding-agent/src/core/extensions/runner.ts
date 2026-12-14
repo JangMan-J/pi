@@ -2,7 +2,7 @@
  * Extension runner - executes extensions and manages their lifecycle.
  */
 
-import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import type { AgentMessage, AgentTool, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import {
 	getCurrentSystemMessage,
 	type ImageContent,
@@ -24,7 +24,14 @@ import {
 	type NormalizedBuildSystemPromptOptions,
 	normalizeBuildSystemPromptOptions,
 } from "../system-prompt.ts";
-import type { VirtualModelDefinition } from "../virtual-models.ts";
+import {
+	computeBranchCacheSnapshot,
+	getVirtualModelState,
+	type ModelRouteCacheSnapshot,
+	VIRTUAL_MODEL_STATE_ENTRY,
+	type VirtualModelDefinition,
+	type VirtualModelStateData,
+} from "../virtual-models.ts";
 import type {
 	AgentBeforeSettleEvent,
 	BeforeAgentStartCustomEvent,
@@ -372,6 +379,7 @@ export class ExtensionRunner {
 	private modelRegistry: ModelRegistry;
 	private errorListeners: Set<ExtensionErrorListener> = new Set();
 	private getModel: () => Model<any> | undefined = () => undefined;
+	private getRoutedModel: () => { model: Model<any>; thinkingLevel?: ThinkingLevel } | undefined = () => undefined;
 	private getScopedModels: () => readonly ScopedModel[] = () => [];
 	private isIdleFn: () => boolean = () => true;
 	private isProjectTrustedFn: () => boolean = () => true;
@@ -380,6 +388,10 @@ export class ExtensionRunner {
 	private abortFn: () => void = () => {};
 	private hasPendingMessagesFn: () => boolean = () => false;
 	private getContextUsageFn: () => ContextUsage | undefined = () => undefined;
+	private getRouteCacheSnapshotFn: () => ModelRouteCacheSnapshot = () =>
+		computeBranchCacheSnapshot(this.sessionManager.getBranch(), (provider, modelId) =>
+			this.modelRegistry.find(provider, modelId),
+		);
 	private compactFn: (options?: CompactOptions) => void = () => {};
 	private getSystemPromptFn: () => string = () => "";
 	private getSystemPromptOptionsFn: () => BuildSystemPromptOptions = () =>
@@ -428,6 +440,7 @@ export class ExtensionRunner {
 			unregisterProvider?: (name: string) => void;
 			registerVirtualModel?: (definition: VirtualModelDefinition) => void;
 			unregisterVirtualModel?: (provider: string, id: string) => void;
+			setVirtualModelState?: (provider: string, id: string, state: unknown) => void;
 		},
 	): void {
 		// Copy actions into the shared runtime (all extension APIs reference this)
@@ -447,10 +460,20 @@ export class ExtensionRunner {
 		this.runtime.setModel = actions.setModel;
 		this.runtime.getThinkingLevel = actions.getThinkingLevel;
 		this.runtime.setThinkingLevel = actions.setThinkingLevel;
+		this.runtime.setVirtualModelState =
+			providerActions?.setVirtualModelState ??
+			((provider, modelId, nextState) => {
+				const currentState = getVirtualModelState(this.sessionManager.getBranch(), provider, modelId);
+				if (nextState === undefined || nextState === currentState) return;
+				const data: VirtualModelStateData = { provider, modelId, state: nextState };
+				this.sessionManager.appendCustomEntry(VIRTUAL_MODEL_STATE_ENTRY, data);
+			});
+		this.runtime.appendUsage = actions.appendUsage;
 		this.runtime.createContext = () => this.createContext();
 
 		// Context actions (required)
 		this.getModel = contextActions.getModel;
+		this.getRoutedModel = contextActions.getRoutedModel ?? (() => undefined);
 		this.getScopedModels = contextActions.getScopedModels;
 		this.isIdleFn = contextActions.isIdle;
 		this.isProjectTrustedFn = contextActions.isProjectTrusted;
@@ -459,6 +482,12 @@ export class ExtensionRunner {
 		this.hasPendingMessagesFn = contextActions.hasPendingMessages;
 		this.shutdownHandler = contextActions.shutdown;
 		this.getContextUsageFn = contextActions.getContextUsage;
+		this.getRouteCacheSnapshotFn =
+			contextActions.getRouteCacheSnapshot ??
+			(() =>
+				computeBranchCacheSnapshot(this.sessionManager.getBranch(), (provider, modelId) =>
+					this.modelRegistry.find(provider, modelId),
+				));
 		this.compactFn = contextActions.compact;
 		this.getSystemPromptFn = contextActions.getSystemPrompt;
 		this.getSystemPromptOptionsFn =
@@ -897,6 +926,7 @@ export class ExtensionRunner {
 	createContext(): ExtensionContext {
 		const runner = this;
 		const getModel = this.getModel;
+		const getRoutedModel = this.getRoutedModel;
 		const getScopedModels = this.getScopedModels;
 		return {
 			get ui() {
@@ -926,6 +956,10 @@ export class ExtensionRunner {
 			get model() {
 				runner.assertActive();
 				return getModel();
+			},
+			get routedModel() {
+				runner.assertActive();
+				return getRoutedModel();
 			},
 			get scopedModels() {
 				runner.assertActive();
@@ -962,6 +996,10 @@ export class ExtensionRunner {
 			getContextUsage: () => {
 				runner.assertActive();
 				return runner.getContextUsageFn();
+			},
+			getRouteCacheSnapshot: () => {
+				runner.assertActive();
+				return runner.getRouteCacheSnapshotFn();
 			},
 			compact: (options) => {
 				runner.assertActive();
