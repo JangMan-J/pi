@@ -71,6 +71,11 @@ export interface BeforeToolCallResult {
 	 * Early termination only happens when every finalized tool result in the batch sets this to true.
 	 */
 	terminate?: boolean;
+	/**
+	 * Defer this tool call without marking it as an error so the current batch can yield
+	 * cleanly to a turn boundary (for example, to swap a ready context window).
+	 */
+	yield?: boolean;
 }
 
 /**
@@ -448,6 +453,8 @@ export interface AgentToolResult<T = JsonValue | undefined> {
 	 * Early termination only happens when every finalized tool result in the batch sets this to true.
 	 */
 	terminate?: boolean;
+	/** Set when `beforeToolCall` deferred execution cleanly to yield the current batch. */
+	yield?: boolean;
 }
 
 /** Final outcome of a tool call after hooks ran. */
