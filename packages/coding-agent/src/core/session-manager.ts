@@ -478,23 +478,14 @@ export function buildContextEntries(
 	leafId?: string | null,
 	byId?: Map<string, SessionEntry>,
 ): SessionEntry[] {
-	const path = buildSessionPath(entries, leafId, byId);
-	let compaction: CompactionEntry | null = null;
+	return contextWindowForPath(buildSessionPath(entries, leafId, byId)).contextEntries;
+}
 
-	for (const entry of path) {
-		if (entry.type === "compaction") {
-			compaction = entry;
-		}
-	}
+function contextWindowForPath(path: SessionEntry[]) {
+	const compaction = path.findLast((entry) => entry.type === "compaction");
+	if (!compaction) return { contextEntries: path, firstNewIndex: 0 };
 
-	if (!compaction) {
-		return path;
-	}
-
-	const compactionIdx = path.findIndex((entry) => entry.id === compaction.id);
-	if (compactionIdx < 0) {
-		return path;
-	}
+	const compactionIdx = path.indexOf(compaction);
 
 	const contextEntries: SessionEntry[] = [compaction];
 	let foundFirstKept = false;
@@ -507,10 +498,11 @@ export function buildContextEntries(
 			contextEntries.push(entry);
 		}
 	}
+	const firstNewIndex = contextEntries.length;
 	for (let i = compactionIdx + 1; i < path.length; i++) {
 		contextEntries.push(path[i]);
 	}
-	return contextEntries;
+	return { contextEntries, firstNewIndex };
 }
 
 /**
@@ -550,7 +542,7 @@ export function buildSessionProjection(
 ): SessionProjection {
 	const path = buildSessionPath(entries, leafId, byId);
 	const { thinkingLevel, model } = getSessionContextSettings(path);
-	const contextEntries = buildContextEntries(entries, leafId, byId);
+	const { contextEntries, firstNewIndex } = contextWindowForPath(path);
 	const edits = new Map<string, ContextEditEntry>();
 	for (const entry of contextEntries) {
 		if (entry.type === "context_edit") edits.set(entry.targetId, entry);
@@ -567,6 +559,15 @@ export function buildSessionProjection(
 					: projectContextEntry(sourceEntry, edits.get(sourceEntry.id)),
 		}),
 	);
+	// FORK-INVARIANT(compaction): replay retained tools and text, not thinking bound to the pre-summary prefix.
+	// Only the projection changes. The original branch still needs its signed blocks.
+	for (let i = 1; i < firstNewIndex; i++) {
+		const entry = projectedEntries[i];
+		const message = entry.messages[0];
+		if (message?.role !== "assistant" || !message.content.some((block) => block.type === "thinking")) continue;
+		const content = message.content.filter((block) => block.type !== "thinking");
+		entry.messages = content.length ? [{ ...message, content }] : [];
+	}
 	return {
 		entries: projectedEntries,
 		messages: projectedEntries.flatMap((entry) => entry.messages),
