@@ -64,7 +64,7 @@ case "${1:-focused}" in
 		)
 		agent_tests=(
 			add-endpoint-provider remote-catalog-names anthropic-oauth-prompt-drift references
-			virtual-models interactive-mode-suppressed-messages
+			virtual-models fork-compaction-replay interactive-mode-suppressed-messages
 			suite/virtual-models suite/virtual-model-substrate suite/suppress-text-display
 			suite/regressions/11156-pi-ai-models-virtual-module
 		)
