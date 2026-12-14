@@ -237,6 +237,7 @@ type BoundaryBaseEvent =
 interface BoundaryDispatchResult {
 	entries: SessionBoundaryDraft[];
 	continue: boolean;
+	compact: boolean;
 	context: BoundaryContextPreview;
 	valid: boolean;
 }
@@ -393,6 +394,7 @@ export class ExtensionRunner {
 			this.modelRegistry.find(provider, modelId),
 		);
 	private compactFn: (options?: CompactOptions) => void = () => {};
+	private commitIdleBoundaryFn: (entries: SessionBoundaryDraft[]) => boolean = () => false;
 	private getSystemPromptFn: () => string = () => "";
 	private getSystemPromptOptionsFn: () => BuildSystemPromptOptions = () =>
 		normalizeBuildSystemPromptOptions({ cwd: this.cwd });
@@ -489,6 +491,7 @@ export class ExtensionRunner {
 					this.modelRegistry.find(provider, modelId),
 				));
 		this.compactFn = contextActions.compact;
+		this.commitIdleBoundaryFn = contextActions.commitIdleBoundary ?? (() => false);
 		this.getSystemPromptFn = contextActions.getSystemPrompt;
 		this.getSystemPromptOptionsFn =
 			contextActions.getSystemPromptOptions ?? (() => normalizeBuildSystemPromptOptions({ cwd: this.cwd }));
@@ -1005,6 +1008,10 @@ export class ExtensionRunner {
 				runner.assertActive();
 				runner.compactFn(options);
 			},
+			commitIdleBoundary: (entries) => {
+				runner.assertActive();
+				return runner.commitIdleBoundaryFn(entries);
+			},
 			getSystemPrompt: () => {
 				runner.assertActive();
 				return runner.getSystemPromptFn();
@@ -1091,6 +1098,7 @@ export class ExtensionRunner {
 		const ctx = this.createContext();
 		let entries: SessionBoundaryDraft[] = [];
 		let shouldContinue = false;
+		let shouldCompact = false;
 		let context = await buildContext(entries);
 		let valid = true;
 
@@ -1106,6 +1114,7 @@ export class ExtensionRunner {
 					const handlerResult = (await handler(event, ctx)) as BoundaryResult | undefined;
 					if (handlerResult?.entries !== undefined) entries = handlerResult.entries;
 					if (handlerResult?.continue !== undefined) shouldContinue = handlerResult.continue;
+					if (handlerResult?.compact !== undefined) shouldCompact = handlerResult.compact;
 				} catch (err) {
 					this.emitError({
 						extensionPath: ext.path,
@@ -1131,8 +1140,8 @@ export class ExtensionRunner {
 		}
 
 		return valid
-			? { entries, continue: shouldContinue, context, valid: true }
-			: { entries: [], continue: false, context, valid: false };
+			? { entries, continue: shouldContinue, compact: shouldCompact, context, valid: true }
+			: { entries: [], continue: false, compact: false, context, valid: false };
 	}
 
 	private isSessionBeforeEvent(event: RunnerEmitEvent): event is SessionBeforeEvent {

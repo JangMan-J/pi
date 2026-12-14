@@ -489,6 +489,7 @@ export class AgentSession {
 	private _lastActivityOutcome: AgentActivityOutcome = "completed";
 	private _isBeforeSettle = false;
 	private _abortDuringBeforeSettle = false;
+	private _boundaryCompactionPending = false;
 	private _isEmittingAgentSettled = false;
 	private readonly _deferredSettledActions: Array<() => Promise<void>> = [];
 
@@ -890,7 +891,12 @@ export class AgentSession {
 		const projection = this.sessionManager.buildSessionProjection();
 		// A virtual selection is checked in prepareRequest, against the model the request is routed to.
 		const model = this.model;
-		if (!model || isVirtualModel(model) || !this._exceedsCompactionThreshold(model, projection)) {
+		if (!model || isVirtualModel(model)) {
+			return { ...context, messages: projection.messages };
+		}
+		const requested = this._boundaryCompactionPending;
+		this._boundaryCompactionPending = false;
+		if (!requested && !this._exceedsCompactionThreshold(model, projection)) {
 			return { ...context, messages: projection.messages };
 		}
 		await this._runAutoCompaction("threshold", false);
@@ -936,7 +942,9 @@ export class AgentSession {
 					failed,
 					signal,
 					compactIfNeeded: async (routedModel) => {
-						if (!this._exceedsCompactionThreshold(routedModel, projection)) return undefined;
+						const requested = this._boundaryCompactionPending;
+						this._boundaryCompactionPending = false;
+						if (!requested && !this._exceedsCompactionThreshold(routedModel, projection)) return undefined;
 						await this._runAutoCompaction("threshold", false);
 						const refreshed = await prepare();
 						previous = refreshed.previous;
@@ -981,6 +989,7 @@ export class AgentSession {
 			(entries) => this._buildBoundaryContext(entries, "turn_end"),
 		);
 		this._commitBoundaryDrafts(boundary.entries);
+		if (boundary.compact) this._boundaryCompactionPending = true;
 		if (boundary.continue && !this._buildBoundaryContext([], "turn_end").canContinue) {
 			this._reportInvalidBoundaryContinuation("turn_end");
 			return false;
@@ -1132,6 +1141,17 @@ export class AgentSession {
 		const appended = this._applyBoundaryDrafts(this.sessionManager, drafts);
 		this._refreshFinalizedContext();
 		for (const entry of appended) this._emit({ type: "entry_appended", entry });
+	}
+
+	// FORK-INVARIANT(virtual-window): allow extensions to commit ready compactions while idle without aborting or injecting prompts.
+	/** Commit boundary drafts while idle without aborting or starting a run. */
+	commitIdleBoundary(drafts: SessionBoundaryDraft[]): boolean {
+		if (!this.isIdle || this.isCompacting || this._promptPreflightCount > 0 || this._isBeforeSettle) {
+			return false;
+		}
+		if (drafts.length === 0) return true;
+		this._commitBoundaryDrafts(drafts);
+		return true;
 	}
 
 	private _reportInvalidBoundaryContinuation(event: "turn_end" | "agent_before_settle"): void {
@@ -2162,6 +2182,7 @@ export class AgentSession {
 		const message = this._lastAssistantMessage;
 		this._lastAssistantMessage = undefined;
 		if (this._agentRunAbortRequested) {
+			this._boundaryCompactionPending = false;
 			this._finishCancelledRetry();
 			return false;
 		}
@@ -2187,6 +2208,13 @@ export class AgentSession {
 			this._retryAttempt = 0;
 		}
 
+		if (this._boundaryCompactionPending) {
+			this._boundaryCompactionPending = false;
+			if (await this._runAutoCompaction("threshold", false)) {
+				return !this._agentRunAbortRequested;
+			}
+		}
+
 		if (await this._checkCompaction(message)) {
 			return !this._agentRunAbortRequested;
 		}
@@ -2207,6 +2235,9 @@ export class AgentSession {
 			);
 			this._commitBoundaryDrafts(result.entries);
 			this._flushPendingCustomMessages();
+			if (result.compact && !this._abortDuringBeforeSettle) {
+				await this._runAutoCompaction("threshold", false);
+			}
 			const finalContext = this._buildBoundaryContext([], "agent_before_settle");
 			if (this._abortDuringBeforeSettle) return false;
 			const shouldContinue = result.continue || this.agent.hasQueuedMessages();
@@ -3764,6 +3795,7 @@ export class AgentSession {
 						}
 					})();
 				},
+				commitIdleBoundary: (entries) => this.commitIdleBoundary(entries),
 				getSystemPrompt: () => this.systemPrompt,
 				getSystemPromptOptions: () => this._currentBaseSystemPromptOptions(),
 				executeTool: (callerId, name, args, options) => this._executeNestedToolCall(callerId, name, args, options),
