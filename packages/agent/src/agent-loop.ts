@@ -249,7 +249,9 @@ async function runLoop(
 			}
 
 			// Stream assistant response
-			const message = await streamAssistantResponse(currentContext, config, signal, emit, streamFunction);
+			const requestConfig = requestUpdate?.requestOptions ? { ...config, ...requestUpdate.requestOptions } : config;
+			const requestStreamFn = requestUpdate?.streamFn ?? streamFunction;
+			const message = await streamAssistantResponse(currentContext, requestConfig, signal, emit, requestStreamFn);
 			newMessages.push(message);
 
 			if (message.stopReason === "error" || message.stopReason === "aborted") {
@@ -771,9 +773,20 @@ async function prepareToolCall(
 				};
 			}
 			if (beforeResult?.block) {
-				const result = createErrorToolResult(beforeResult.reason || "Tool execution was blocked");
+				const result = createErrorToolResult(
+					beforeResult.reason || (beforeResult.yield ? "Tool execution deferred" : "Tool execution was blocked"),
+				);
 				if (beforeResult.terminate === true) {
 					result.terminate = true;
+				}
+				// FORK-INVARIANT(batch-yield): allow beforeToolCall to defer remaining calls without marking the tool result as an error.
+				if (beforeResult.yield === true) {
+					result.yield = true;
+					return {
+						kind: "immediate",
+						result,
+						isError: false,
+					};
 				}
 				return {
 					kind: "immediate",
